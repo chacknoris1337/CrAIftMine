@@ -429,8 +429,12 @@ test('все версии ссылаются на существующие ре�
     while ((match = pattern.exec(html)) !== null) refs.push(match[1]);
     assert.ok(refs.length >= 5, 'в ' + version.entry + ' слишком мало подключений');
     for (const ref of refs) {
-      const resolved = path.normalize(path.join(dir, ref));
-      assert.ok(fileExists(resolved), 'в ' + version.entry + ' нет файла ' + ref);
+      const file = ref.split('?')[0];
+      const resolved = path.normalize(path.join(dir, file));
+      assert.ok(fileExists(resolved), 'в ' + version.entry + ' нет файла ' + file);
+      if (/\.(js|css)$/.test(file) && file.indexOf('vendor/') === -1) {
+        assert.ok(ref.indexOf('?v=') !== -1, 'нет метки версии для сброса кэша: ' + ref);
+      }
     }
     assert.ok(refs.some((ref) => ref.indexOf('engine.js') !== -1), 'нет движка в ' + version.entry);
   }
@@ -466,6 +470,32 @@ test('в лаунчере нет абсолютных путей, всё раб�
   for (const version of manifest.versions) {
     assert.ok(version.entry.indexOf('..') === -1);
   }
+});
+
+test('лаунчер: встроенная копия версий совпадает с versions/manifest.js', () => {
+  const html = readFile('launcher/ui/index.html');
+  const match = /window\.CrAIftMineVersionsSnapshot = ([\s\S]*?);\s*<\/script>/.exec(html);
+  assert.ok(match, 'в launcher/ui/index.html нет встроенной копии версий');
+  const snapshot = JSON.parse(match[1]);
+  assert.deepEqual(snapshot, JSON.parse(JSON.stringify(manifest)),
+    'встроенная копия разошлась с манифестом — запустите: npm run versions:sync');
+});
+
+test('лаунчер: метка версии для сброса кэша и подключение файлов с ?v=', () => {
+  const html = readFile('launcher/ui/index.html');
+  const stamp = /window\.CrAIftMineVersionsStamp = "([^"]+)"/.exec(html);
+  assert.ok(stamp, 'нет метки версии для сброса кэша');
+  assert.ok(stamp[1].indexOf(manifest.latest) === 0, 'метка не начинается с последней версии');
+  assert.match(html, /href="style\.css\?v=\d+"/);
+  assert.match(html, /src="launcher\.js\?v=\d+"/);
+});
+
+test('синхронизация лаунчера: npm run versions:sync не находит расхождений', () => {
+  const sync = require('../tools/sync-launcher.js');
+  const html = readFile('launcher/ui/index.html');
+  const block = sync.dataBlock(manifest);
+  assert.equal(sync.replaceBlock(html, block), html, 'запустите: npm run versions:sync');
+  assert.equal(sync.stampOf(manifest), manifest.latest + '-' + manifest.versions[0].date);
 });
 
 console.log('\n' + (failed ? 'ПРОВАЛЕНО: ' + failed + ', пройдено: ' + passed : 'Все тесты пройдены: ' + passed));

@@ -4,7 +4,9 @@
   "private": true,
   "description": "CrAIftMine — воксельный песочница-прототип на JavaScript + простой Windows-лаунчер версий",
   "scripts": {
+    "pretest": "node tools/sync-launcher.js",
     "test": "node tests/run-tests.js && node tests/dom-smoke.js && node tests/pages-boot.js && node tests/launcher-ui.js && node tests/electron-main.js",
+    "versions:sync": "node tools/sync-launcher.js",
     "serve": "python3 -m http.server 8000"
   },
   "devDependencies": {

@@ -11,6 +11,8 @@
  * Запуск: node tests/launcher-ui.js
  */
 
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { JSDOM, VirtualConsole } = require('jsdom');
@@ -187,6 +189,46 @@ const activeId = (dom) => {
 
   browserWindow.close();
 
+  console.log('\nЛаунчер без versions/manifest.js (встроенная копия)');
+
+  // Копируем только сам лаунчер: по относительным путям манифеста ничего нет,
+  // поэтому список версий должен прийти из встроенного блока в index.html.
+  const isolatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'craiftmine-launcher-'));
+  for (const file of ['index.html', 'style.css', 'launcher.js']) {
+    fs.copyFileSync(path.join(ROOT, 'launcher/ui', file), path.join(isolatedDir, file));
+  }
+
+  const isolatedDom = await JSDOM.fromFile(path.join(isolatedDir, 'index.html'), {
+    runScripts: 'dangerously',
+    resources: 'usable',
+    pretendToBeVisual: true,
+    virtualConsole: new VirtualConsole()
+  });
+  const isolatedDocument = isolatedDom.window.document;
+  const isolatedLoaded = await waitFor(
+    () => isolatedDocument.querySelectorAll('.release-item').length === manifest.versions.length,
+    6000
+  );
+
+  await test('без versions/manifest.js список берётся из встроенной копии', () => {
+    assert.ok(isolatedLoaded, 'версии не появились без манифеста');
+    assert.equal(isolatedDocument.querySelectorAll('.release-item').length, manifest.versions.length);
+    const note = isolatedDocument.getElementById('fallback-note');
+    assert.equal(note.hidden, false, 'нет пояснения, что показана встроенная копия');
+    assert.ok(note.textContent.indexOf('versions/manifest.js') !== -1);
+    assert.equal(isolatedDocument.querySelector('.release-number').textContent.trim(), 'v' + manifest.latest);
+  });
+
+  await test('с встроенной копией можно выбрать версию и открыть карточку', () => {
+    isolatedDocument.querySelector('.release-item[data-id="0.3.0"]')
+      .dispatchEvent(new isolatedDom.window.MouseEvent('click', { bubbles: true }));
+    assert.equal(isolatedDocument.querySelector('.release-number').textContent.trim(), 'v0.3.0');
+    assert.ok(isolatedDocument.querySelector('.notice'), 'нет предупреждения о старой версии');
+  });
+
+  isolatedDom.window.close();
+  fs.rmSync(isolatedDir, { recursive: true, force: true });
+
   console.log('\nЛаунчер версий в режиме Electron (IPC-заглушка)');
 
   const launched = [];
@@ -260,6 +302,28 @@ const activeId = (dom) => {
   });
 
   electronWindow.close();
+
+  const brokenElectron = await openLauncher({
+    electron: {
+      getVersions: async () => { throw new Error('IPC недоступен'); },
+      getInfo: async () => ({ version: '1.2.0', electron: '33.2.0', chrome: '130', platform: 'win32' }),
+      launch: async () => ({ ok: true }),
+      openInBrowser: async () => ({ ok: true }),
+      openVersionsFolder: async () => ({ ok: true })
+    }
+  });
+  const brokenDocument = brokenElectron.window.document;
+  const brokenLoaded = await waitFor(
+    () => brokenDocument.querySelectorAll('.release-item').length === manifest.versions.length
+  );
+
+  await test('если IPC не отдал версии, Electron-лаунчер использует встроенную копию', () => {
+    assert.ok(brokenLoaded, 'версии не появились при ошибке IPC');
+    assert.equal(brokenDocument.getElementById('fallback-note').hidden, false);
+    assert.equal(brokenDocument.querySelector('.release-number').textContent.trim(), 'v' + manifest.latest);
+  });
+
+  brokenElectron.window.close();
 
   console.log('\n' + (failed ? 'ПРОВАЛЕНО: ' + failed + ', пройдено: ' + passed : 'Все тесты пройдены: ' + passed));
   process.exit(failed ? 1 : 0);

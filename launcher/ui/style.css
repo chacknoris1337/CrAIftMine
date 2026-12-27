@@ -105,6 +105,23 @@ body {
   white-space: nowrap;
 }
 
+/* ------------------------------------------------------- fallback note */
+
+.fallback-note {
+  margin: 12px 0 0;
+  padding: 10px 16px;
+  border: 1px solid #6b5327;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(120, 92, 38, 0.4), rgba(70, 54, 22, 0.4));
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #f0dca8;
+}
+
+.fallback-note[hidden] {
+  display: none;
+}
+
 /* --------------------------------------------------------------- body */
 
 .body {
@@ -637,6 +654,41 @@ body {
   background: #131c26;
   color: #cfe4b8;
   font-size: 11px;
+}
+
+/* --------------------------------------------------------------- ошибки */
+
+.error-paths {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: #8ea4b9;
+}
+
+.error-paths code {
+  padding: 1px 5px;
+  border: 1px solid #2e3f53;
+  border-radius: 4px;
+  background: #131c26;
+  word-break: break-all;
+}
+
+.rules code {
+  padding: 1px 5px;
+  border: 1px solid #2e3f53;
+  border-radius: 4px;
+  background: #131c26;
+  font-size: 11px;
+  color: #cfe4b8;
+}
+
+.rules b {
+  color: #dbe7f4;
+  font-weight: 600;
 }
 
 /* ------------------------------------------------------------ statusbar */
