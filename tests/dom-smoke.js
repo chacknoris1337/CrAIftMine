@@ -514,7 +514,9 @@ test('клавиша G спавнит Стива в голубой майке, �
   const height = box.max.y - box.min.y;
   assert.ok(Math.abs(box.min.y - steve.group.position.y) < 0.06, 'Стив висит в воздухе или утоплен в землю');
   assert.ok(height > 1.6 && height < 2.1, 'рост Стива вне разумных пределов: ' + height.toFixed(2));
-  assert.ok(box.max.x - box.min.x > 0.6, 'Стив слишком узкий');
+  // AABB зависит от поворота, поэтому смотрим больший из горизонтальных размеров
+  const footprint = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+  assert.ok(footprint > 0.6, 'Стив слишком узкий: ' + footprint.toFixed(2));
 });
 
 test('Стивы бегут в случайную сторону и машут руками, ногами и головой', () => {
