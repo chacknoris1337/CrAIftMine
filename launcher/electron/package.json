@@ -1,0 +1,74 @@
+{
+  "name": "craiftmine-launcher",
+  "productName": "CrAIftMine Launcher",
+  "version": "1.1.0",
+  "description": "Простой Windows-лаунчер CrAIftMine: запускает разные версии игры",
+  "main": "main.js",
+  "author": "CrAIftMine",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64",
+    "dist:portable": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.craiftmine.launcher",
+    "productName": "CrAIftMine Launcher",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      {
+        "from": "../ui",
+        "to": "ui",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "../../versions",
+        "to": "game/versions"
+      },
+      {
+        "from": "../../shared",
+        "to": "game/shared"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}.${ext}",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "CrAIftMine Launcher"
+    }
+  }
+}

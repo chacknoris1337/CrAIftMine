@@ -1,0 +1,465 @@
+'use strict';
+
+/*
+ * Дымовой тест движка в jsdom: реально запускаем shared/engine.js, подменяя только
+ * WebGL-рендерер (в Node нет GPU) и захват курсора. Проверяем:
+ *   • старт игры и отрисовку кадров;
+ *   • ходьбу и гравитацию;
+ *   • ломание левой кнопкой, постановку правой;
+ *   • правило «на уровне травы — трава, иначе камень»;
+ *   • сохранение/загрузку мира;
+ *   • паузу, полёт, отладку;
+ *   • что в версии 0.1.0 поставить блок нельзя.
+ *
+ * Запуск: node tests/dom-smoke.js
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { JSDOM } = require('jsdom');
+const THREE = require('three');
+
+const { BLOCK } = require('../shared/world.js');
+
+const ROOT = path.resolve(__dirname, '..');
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('  ok  ' + name);
+  } catch (error) {
+    failed++;
+    console.log('  FAIL ' + name);
+    console.log('       ' + (error && error.message ? error.message : error));
+  }
+}
+
+function readScript(relative) {
+  return fs.readFileSync(path.join(ROOT, relative), 'utf8');
+}
+
+/** Поднимает отдельное окно jsdom с запущенным движком и возвращает удобные ручки. */
+function createHarness(config, options) {
+  const opts = options || {};
+  const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', {
+    url: 'http://localhost/versions/test/index.html',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only'
+  });
+  const window = dom.window;
+  const errors = [];
+
+  window.addEventListener('error', (event) => {
+    errors.push(event.error || new Error(String(event.message)));
+  });
+
+  // canvas 2d нужен только для процедурного атласа текстур
+  window.HTMLCanvasElement.prototype.getContext = function (type) {
+    if (type !== '2d') return null;
+    return {
+      fillStyle: '#000000',
+      fillRect() {},
+      clearRect() {}
+    };
+  };
+
+  // WebGL в Node недоступен — подменяем рендерер, интерфейс оставляем тем же
+  const renderState = { renders: 0, size: null };
+  class FakeWebGLRenderer {
+    constructor() {
+      this.domElement = window.document.createElement('canvas');
+      this.domElement.width = 800;
+      this.domElement.height = 600;
+      this.outputEncoding = 0;
+      this.info = { render: { calls: 0, triangles: 0 } };
+    }
+
+    setPixelRatio() {}
+
+    setSize(width, height) {
+      renderState.size = [width, height];
+    }
+
+    render() {
+      renderState.renders++;
+    }
+  }
+  THREE.WebGLRenderer = FakeWebGLRenderer;
+  window.THREE = THREE;
+
+  // кадры крутим руками, чтобы тест был детерминированным
+  let frameQueue = [];
+  window.requestAnimationFrame = (callback) => {
+    frameQueue.push(callback);
+    return frameQueue.length;
+  };
+  window.cancelAnimationFrame = () => {};
+
+  // захват курсора
+  const lock = { element: null };
+  window.HTMLElement.prototype.requestPointerLock = function () {
+    if (opts.failPointerLock) throw new Error('Pointer lock is not allowed here');
+    lock.element = this;
+    window.document.dispatchEvent(new window.Event('pointerlockchange'));
+  };
+  Object.defineProperty(window.document, 'pointerLockElement', {
+    configurable: true,
+    get() {
+      return lock.element;
+    }
+  });
+
+  window.eval(readScript('shared/world.js'));
+  window.eval(readScript('shared/mesher.js'));
+  window.eval(readScript('shared/engine.js'));
+
+  const game = window.CrAIftMine.start(
+    Object.assign(
+      {
+        id: 'test',
+        version: 'v-test',
+        name: 'CrAIftMine',
+        tagline: 'тест',
+        worldSize: 48,
+        stoneDepth: 2,
+        buildHeight: 16,
+        canPlace: true,
+        canBreak: true,
+        canFly: true,
+        sounds: false,
+        saveSlot: null
+      },
+      config
+    )
+  );
+
+  let clock = 1000;
+  function frames(count, dtMs) {
+    const step = dtMs === undefined ? 16 : dtMs;
+    for (let i = 0; i < count; i++) {
+      clock += step;
+      const queue = frameQueue;
+      frameQueue = [];
+      for (const callback of queue) callback(clock);
+    }
+  }
+
+  const document = window.document;
+  const canvas = game ? game.renderer.domElement : document.querySelector('canvas');
+
+  function click(selector) {
+    const element = document.querySelector(selector);
+    assert.ok(element, 'нет элемента ' + selector);
+    element.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  function mouseDown(button) {
+    canvas.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, button }));
+  }
+
+  function mouseUp(button) {
+    window.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, button }));
+  }
+
+  function key(code) {
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { code, bubbles: true }));
+    document.dispatchEvent(new window.KeyboardEvent('keyup', { code, bubbles: true }));
+  }
+
+  function unlock() {
+    lock.element = null;
+    document.dispatchEvent(new window.Event('pointerlockchange'));
+  }
+
+  return { dom, window, document, game, canvas, errors, renderState, frames, click, mouseDown, mouseUp, key, unlock, lock };
+}
+
+function faceDown(harness, pitch) {
+  harness.game.player.pitch = pitch === undefined ? -1.5 : pitch;
+}
+
+/* ------------------------------------------------------- основной прогон */
+
+console.log('Дымовой тест движка (jsdom)');
+
+const harness = createHarness({ saveSlot: 'craiftmine-test-save' });
+const game = harness.game;
+const world = game.world;
+const player = game.player;
+
+test('игра запускается и создаёт мир, камеру и меши', () => {
+  assert.ok(game, 'start() вернул null');
+  assert.equal(typeof game.world.get, 'function');
+  assert.ok(world.count() > 0);
+  assert.ok(harness.document.querySelector('canvas.mc-canvas'), 'нет canvas');
+  assert.ok(harness.document.querySelector('.mc-overlay'), 'нет стартового оверлея');
+  harness.frames(3);
+  assert.ok(harness.renderState.renders >= 3, 'рендерер не вызывался');
+  assert.ok(game.scene.children.length > 3);
+});
+
+test('стартовый оверлей скрывается после клика «Играть»', () => {
+  harness.click('[data-action="play"]');
+  harness.frames(5);
+  const startOverlay = harness.document.querySelectorAll('.mc-overlay')[0];
+  assert.ok(startOverlay.classList.contains('is-hidden'), 'стартовый оверлей не скрылся');
+});
+
+test('игрок стоит на траве, гравитация не проваливает его вниз', () => {
+  harness.frames(30);
+  assert.ok(Math.abs(player.y - 1) < 0.05, 'игрок не на уровне травы: y=' + player.y);
+  assert.equal(player.onGround, true);
+});
+
+test('WASD двигает игрока вперёд', () => {
+  const startZ = player.z;
+  harness.document.dispatchEvent(new harness.window.KeyboardEvent('keydown', { code: 'KeyW', bubbles: true }));
+  harness.frames(30);
+  harness.document.dispatchEvent(new harness.window.KeyboardEvent('keyup', { code: 'KeyW', bubbles: true }));
+  assert.ok(player.z < startZ - 0.5, 'игрок не сдвинулся: z=' + player.z);
+  harness.frames(5);
+});
+
+test('прыжок поднимает игрока', () => {
+  harness.frames(20);
+  const groundY = player.y;
+  harness.document.dispatchEvent(new harness.window.KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+  harness.document.dispatchEvent(new harness.window.KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+  harness.frames(8);
+  assert.ok(player.y > groundY + 0.3, 'прыжок не сработал: y=' + player.y);
+  harness.frames(50);
+});
+
+test('левая кнопка ломает блок под прицелом', () => {
+  // вернулись примерно в центр и смотрим вниз
+  player.x = 0.5;
+  player.z = 0.5;
+  player.y = 1;
+  player.vy = 0;
+  faceDown(harness);
+  harness.frames(2);
+
+  const target = world.raycast(
+    { x: game.camera.position.x, y: game.camera.position.y, z: game.camera.position.z },
+    { x: 0, y: -1, z: 0 },
+    6
+  );
+  assert.ok(target, 'под игроком нет блока');
+  const broken = { x: target.x, y: target.y, z: target.z };
+  assert.notEqual(world.get(broken.x, broken.y, broken.z), BLOCK.AIR);
+
+  harness.mouseDown(0);
+  harness.frames(2);
+  harness.mouseUp(0);
+  assert.equal(world.get(broken.x, broken.y, broken.z), BLOCK.AIR, 'блок не сломался');
+});
+
+test('правая кнопка ставит траву на уровень травы', () => {
+  // летаем над дыркой, чтобы блок не оказался внутри игрока
+  player.flying = true;
+  player.x = 0.5;
+  player.y = 3;
+  player.z = 0.5;
+  player.vy = 0;
+  faceDown(harness);
+  harness.frames(2);
+
+  harness.mouseDown(2);
+  harness.frames(2);
+  harness.mouseUp(2);
+
+  assert.equal(world.get(0, 0, 0), BLOCK.GRASS, 'на уровне травы должен появиться блок травы');
+});
+
+test('правая кнопка ставит камень выше уровня травы', () => {
+  faceDown(harness);
+  harness.frames(2);
+  harness.mouseDown(2);
+  harness.frames(2);
+  harness.mouseUp(2);
+
+  assert.equal(world.get(0, 1, 0), BLOCK.STONE, 'выше уровня травы должен появиться камень');
+});
+
+test('постройка выше травы — тоже камень', () => {
+  faceDown(harness);
+  harness.frames(2);
+  harness.mouseDown(2);
+  harness.frames(2);
+  harness.mouseUp(2);
+
+  assert.equal(world.get(0, 2, 0), BLOCK.STONE);
+});
+
+test('нельзя поставить блок внутрь себя', () => {
+  player.y = 1;
+  player.vy = 0;
+  faceDown(harness);
+  harness.frames(2);
+  const before = world.count();
+  harness.mouseDown(2);
+  harness.frames(2);
+  harness.mouseUp(2);
+  assert.equal(world.count(), before, 'блок поставился в игрока');
+});
+
+test('сохранение и загрузка мира', () => {
+  harness.mouseDown(0); // ломаем то, что перед нами
+  harness.frames(2);
+  harness.mouseUp(0);
+
+  game.save();
+  const raw = harness.window.localStorage.getItem('craiftmine-test-save');
+  assert.ok(raw, 'сохранение не записалось в localStorage');
+  const parsed = JSON.parse(raw);
+  assert.equal(parsed.format, 'craiftmine-world');
+  assert.ok(parsed.diff.length > 0);
+
+  const savedGrass = world.get(0, 0, 0);
+  const savedStone = world.get(0, 1, 0);
+
+  // «портим» мир и загружаем сохранение
+  world.set(0, 0, 0, BLOCK.AIR);
+  world.set(0, 1, 0, BLOCK.AIR);
+  game.rebuild();
+  harness.frames(2);
+  assert.equal(world.get(0, 1, 0), BLOCK.AIR);
+
+  assert.equal(game.load(), true, 'загрузка не удалась');
+  game.rebuild();
+  harness.frames(2);
+  assert.equal(world.get(0, 0, 0), savedGrass);
+  assert.equal(world.get(0, 1, 0), savedStone);
+});
+
+test('F3 включает отладочную панель', () => {
+  const debug = harness.document.querySelector('.mc-debug');
+  assert.ok(debug.classList.contains('is-hidden'));
+  harness.key('F3');
+  assert.equal(debug.classList.contains('is-hidden'), false);
+  harness.frames(2);
+  harness.key('F3');
+  assert.equal(debug.classList.contains('is-hidden'), true);
+});
+
+test('F включает и выключает полёт', () => {
+  const before = player.flying;
+  harness.key('KeyF');
+  assert.equal(player.flying, !before);
+  harness.key('KeyF');
+  assert.equal(player.flying, before);
+});
+
+test('Escape (выход из pointer lock) ставит игру на паузу', () => {
+  harness.frames(2);
+  harness.unlock();
+  harness.frames(2);
+  const pauseOverlay = harness.document.querySelectorAll('.mc-overlay')[1];
+  assert.equal(pauseOverlay.classList.contains('is-hidden'), false, 'пауза не показалась');
+});
+
+test('в игре не было ошибок JavaScript', () => {
+  assert.deepEqual(harness.errors.map((error) => String(error && error.message ? error.message : error)), []);
+});
+
+/* --------------------------------------------------- прототип 0.1.0 */
+
+console.log('\nВерсия-прототип (постройка отключена)');
+
+const proto = createHarness({ id: '0.1.0', version: 'v0.1.0', worldSize: 32, stoneDepth: 2, canPlace: false, canFly: false });
+proto.frames(5);
+proto.click('[data-action="play"]');
+proto.frames(10);
+
+test('в прототипе правая кнопка не ставит блоки', () => {
+  proto.game.player.pitch = -1.5;
+  proto.frames(2);
+  const before = proto.game.world.count();
+  proto.mouseDown(2);
+  proto.frames(3);
+  proto.mouseUp(2);
+  assert.equal(proto.game.world.count(), before);
+  const toast = proto.document.querySelector('.mc-toast');
+  assert.ok(toast && toast.textContent.indexOf('нельзя') !== -1, 'нет подсказки про недоступную постройку');
+});
+
+test('в прототипе ломать всё ещё можно', () => {
+  proto.frames(2);
+  const target = proto.game.world.raycast(
+    { x: proto.game.camera.position.x, y: proto.game.camera.position.y, z: proto.game.camera.position.z },
+    { x: 0, y: -1, z: 0 },
+    6
+  );
+  assert.ok(target);
+  proto.mouseDown(0);
+  proto.frames(2);
+  proto.mouseUp(0);
+  assert.equal(proto.game.world.get(target.x, target.y, target.z), BLOCK.AIR);
+});
+
+test('прототип работает без ошибок', () => {
+  assert.deepEqual(proto.errors.map((error) => String(error && error.message ? error.message : error)), []);
+});
+
+/* ------------------------------------------- без захвата курсора (iframe) */
+
+console.log('\nБез pointer lock (как в iframe-превью)');
+
+const noLock = createHarness({ sounds: false, canFly: false }, { failPointerLock: true });
+noLock.frames(5);
+noLock.click('[data-action="play"]');
+noLock.frames(10);
+
+test('игра запускается, даже если браузер запретил захват курсора', () => {
+  const startOverlay = noLock.document.querySelectorAll('.mc-overlay')[0];
+  assert.ok(startOverlay.classList.contains('is-hidden'), 'оверлей не скрылся');
+  assert.ok(noLock.renderState.renders > 0);
+  const toast = noLock.document.querySelector('.mc-toast');
+  assert.ok(toast.textContent.indexOf('без захвата') !== -1, 'нет подсказки: ' + toast.textContent);
+});
+
+test('мышь без захвата вращает камеру', () => {
+  const yawBefore = noLock.game.player.yaw;
+  const event = new noLock.window.MouseEvent('mousemove', { bubbles: true });
+  Object.defineProperty(event, 'movementX', { value: 150 });
+  Object.defineProperty(event, 'movementY', { value: 0 });
+  noLock.document.dispatchEvent(event);
+  assert.notEqual(noLock.game.player.yaw, yawBefore, 'камера не повернулась');
+});
+
+test('ходьба и ломание работают без захвата курсора', () => {
+  const startZ = noLock.game.player.z;
+  noLock.document.dispatchEvent(new noLock.window.KeyboardEvent('keydown', { code: 'KeyW', bubbles: true }));
+  noLock.frames(30);
+  noLock.document.dispatchEvent(new noLock.window.KeyboardEvent('keyup', { code: 'KeyW', bubbles: true }));
+  assert.ok(noLock.game.player.z < startZ - 0.4, 'игрок не пошёл');
+
+  noLock.game.player.pitch = -1.5;
+  noLock.frames(2);
+  const before = noLock.game.world.count();
+  noLock.mouseDown(0);
+  noLock.frames(3);
+  noLock.mouseUp(0);
+  assert.ok(noLock.game.world.count() < before, 'блок не сломался');
+});
+
+test('ESC ставит игру на паузу без захвата курсора', () => {
+  noLock.key('Escape');
+  noLock.frames(2);
+  const pauseOverlay = noLock.document.querySelectorAll('.mc-overlay')[1];
+  assert.equal(pauseOverlay.classList.contains('is-hidden'), false);
+  noLock.click('[data-action="play"]');
+  noLock.frames(2);
+  assert.ok(pauseOverlay.classList.contains('is-hidden'), 'игра не продолжилась');
+});
+
+test('ошибок JavaScript без захвата курсора нет', () => {
+  assert.deepEqual(noLock.errors.map((error) => String(error && error.message ? error.message : error)), []);
+});
+
+console.log('\n' + (failed ? 'ПРОВАЛЕНО: ' + failed + ', пройдено: ' + passed : 'Все тесты пройдены: ' + passed));
+process.exit(failed ? 1 : 0);

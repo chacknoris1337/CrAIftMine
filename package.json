@@ -1,0 +1,14 @@
+{
+  "name": "craiftmine",
+  "version": "1.1.0",
+  "private": true,
+  "description": "CrAIftMine — воксельный песочница-прототип на JavaScript + простой Windows-лаунчер версий",
+  "scripts": {
+    "test": "node tests/run-tests.js && node tests/dom-smoke.js && node tests/pages-boot.js && node tests/launcher-ui.js && node tests/electron-main.js",
+    "serve": "python3 -m http.server 8000"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1",
+    "three": "0.150.1"
+  }
+}

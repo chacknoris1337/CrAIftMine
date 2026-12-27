@@ -1,0 +1,406 @@
+'use strict';
+
+/*
+ * Тесты чистой логики: мир, правило травы/камня, трассировка луча, мешер, атлас,
+ * а также проверка того, что все версии из manifest.js действительно лежат на диске
+ * и ссылаются на существующие файлы.
+ *
+ * Запуск: node tests/run-tests.js
+ */
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const THREE = require('three');
+
+const { World, BLOCK, BLOCK_INFO } = require('../shared/world.js');
+const mesher = require('../shared/mesher.js');
+const manifest = require('../versions/manifest.js');
+
+const ROOT = path.resolve(__dirname, '..');
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('  ok  ' + name);
+  } catch (error) {
+    failed++;
+    console.log('  FAIL ' + name);
+    console.log('       ' + (error && error.message ? error.message : error));
+  }
+}
+
+function section(name) {
+  console.log('\n' + name);
+}
+
+/* ------------------------------------------------------------------ мир */
+
+section('Мир и правило блоков');
+
+test('плоский мир: трава сверху, камень снизу', () => {
+  const world = new World({ size: 32, stoneDepth: 2 });
+  assert.equal(world.count(), 32 * 32 * 3);
+  assert.equal(world.get(0, 0, 0), BLOCK.GRASS);
+  assert.equal(world.get(0, -1, 0), BLOCK.STONE);
+  assert.equal(world.get(0, -2, 0), BLOCK.STONE);
+  assert.equal(world.get(0, -3, 0), BLOCK.AIR);
+  assert.equal(world.get(0, 1, 0), BLOCK.AIR);
+  assert.equal(world.minX, -16);
+  assert.equal(world.maxX, 15);
+  assert.equal(world.minZ, -16);
+  assert.equal(world.maxZ, 15);
+});
+
+test('за границами мира — воздух, ставить нельзя', () => {
+  const world = new World({ size: 16, stoneDepth: 1 });
+  assert.equal(world.get(100, 0, 0), BLOCK.AIR);
+  assert.equal(world.get(0, 999, 0), BLOCK.AIR);
+  assert.equal(world.set(100, 0, 0, BLOCK.STONE), false);
+  assert.equal(world.set(0, 999, 0, BLOCK.STONE), false);
+  assert.equal(world.inBounds(0, 0, 0), true);
+});
+
+test('правило: на уровне травы — трава, иначе камень', () => {
+  const world = new World({ size: 16, stoneDepth: 3 });
+  assert.equal(world.blockTypeForY(0), BLOCK.GRASS);
+  assert.equal(world.blockTypeForY(1), BLOCK.STONE);
+  assert.equal(world.blockTypeForY(7), BLOCK.STONE);
+  assert.equal(world.blockTypeForY(-1), BLOCK.STONE);
+  assert.equal(world.blockTypeForY(-3), BLOCK.STONE);
+
+  // сломали траву и поставили блок обратно — снова трава
+  assert.equal(world.set(0, 0, 0, BLOCK.AIR), true);
+  assert.equal(world.get(0, 0, 0), BLOCK.AIR);
+  assert.equal(world.set(0, 0, 0, world.blockTypeForY(0)), true);
+  assert.equal(world.get(0, 0, 0), BLOCK.GRASS);
+
+  // постройка выше травы — камень
+  world.set(0, 1, 0, world.blockTypeForY(1));
+  world.set(0, 2, 0, world.blockTypeForY(2));
+  assert.equal(world.get(0, 1, 0), BLOCK.STONE);
+  assert.equal(world.get(0, 2, 0), BLOCK.STONE);
+});
+
+test('сломанный блок исчезает из мира', () => {
+  const world = new World({ size: 16, stoneDepth: 2 });
+  const before = world.count();
+  world.set(3, 0, 3, BLOCK.AIR);
+  assert.equal(world.get(3, 0, 3), BLOCK.AIR);
+  assert.equal(world.count(), before - 1);
+  assert.equal(world.isSolid(3, 0, 3), false);
+});
+
+test('высота колонки и точка появления', () => {
+  const world = new World({ size: 16, stoneDepth: 2 });
+  assert.equal(world.columnHeight(0, 0), 0);
+  world.set(0, 5, 0, BLOCK.STONE);
+  assert.equal(world.columnHeight(0, 0), 5);
+  world.set(0, 5, 0, BLOCK.AIR);
+  assert.equal(world.columnHeight(0, 0), 0);
+});
+
+test('baselineAt совпадает с генерацией', () => {
+  const world = new World({ size: 8, stoneDepth: 2 });
+  let mismatches = 0;
+  for (let y = world.minY; y <= world.maxY; y++) {
+    for (let x = world.minX; x <= world.maxX; x++) {
+      for (let z = world.minZ; z <= world.maxZ; z++) {
+        if (world.get(x, y, z) !== world.baselineAt(x, y, z)) mismatches++;
+      }
+    }
+  }
+  assert.equal(mismatches, 0);
+});
+
+/* ------------------------------------------------------------- raycast */
+
+section('Трассировка луча');
+
+test('луч вниз попадает в траву сверху', () => {
+  const world = new World({ size: 32, stoneDepth: 2 });
+  const hit = world.raycast({ x: 0.5, y: 5, z: 0.5 }, { x: 0, y: -1, z: 0 }, 8);
+  assert.ok(hit, 'луч должен во что-то попасть');
+  assert.deepEqual({ x: hit.x, y: hit.y, z: hit.z }, { x: 0, y: 0, z: 0 });
+  assert.deepEqual({ nx: hit.nx, ny: hit.ny, nz: hit.nz }, { nx: 0, ny: 1, nz: 0 });
+  assert.equal(hit.type, BLOCK.GRASS);
+  assert.equal(hit.distance, 4); // от y=5 до верха блока (y=1)
+});
+
+test('луч снизу попадает в камень, нормаль вниз', () => {
+  const world = new World({ size: 32, stoneDepth: 2 });
+  const hit = world.raycast({ x: 0.5, y: -5, z: 0.5 }, { x: 0, y: 1, z: 0 }, 8);
+  assert.ok(hit);
+  assert.equal(hit.y, -2);
+  assert.equal(hit.type, BLOCK.STONE);
+  assert.equal(hit.ny, -1);
+});
+
+test('дальность луча ограничена', () => {
+  const world = new World({ size: 32, stoneDepth: 2 });
+  assert.equal(world.raycast({ x: 0.5, y: 30, z: 0.5 }, { x: 0, y: -1, z: 0 }, 5), null);
+});
+
+test('луч вбок не находит блок над землёй', () => {
+  const world = new World({ size: 32, stoneDepth: 2 });
+  assert.equal(world.raycast({ x: 0.5, y: 5.5, z: 0.5 }, { x: 1, y: 0, z: 0 }, 8), null);
+});
+
+test('если камера внутри блока, луч не ломает блок под собой', () => {
+  const world = new World({ size: 32, stoneDepth: 2 });
+  assert.equal(world.raycast({ x: 0.5, y: 0.5, z: 0.5 }, { x: 0, y: -1, z: 0 }, 8), null);
+});
+
+/* --------------------------------------------------------------- мешер */
+
+section('Мешер геометрии');
+
+function emptyWorld(size, stoneDepth) {
+  const world = new World({ size: size, stoneDepth: stoneDepth });
+  world.blocks.clear();
+  return world;
+}
+
+test('одиночный блок — 6 граней, 24 вершины, 36 индексов', () => {
+  const world = emptyWorld(16, 0);
+  world.set(0, 0, 0, BLOCK.GRASS);
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+  assert.equal(data.faceCount, 6);
+  assert.equal(data.vertexCount, 24);
+  assert.equal(data.indices.length, 36);
+  assert.deepEqual(mesher.FACES.map((face) => face.dir.length), [3, 3, 3, 3, 3, 3]);
+});
+
+test('соседняя грань отсекается', () => {
+  const world = emptyWorld(16, 0);
+  world.set(0, 0, 0, BLOCK.GRASS);
+  world.set(1, 0, 0, BLOCK.STONE);
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+  assert.equal(data.faceCount, 10);
+});
+
+test('плоский слой: верх и низ у всех блоков, бока только по краю мира', () => {
+  const world = new World({ size: 4, stoneDepth: 0 });
+  const data = mesher.buildChunkData(world, -2, -2, 4);
+  // 16 верхних + 16 нижних + 16 боковых граней по периметру (углы дают по две)
+  assert.equal(data.faceCount, 48);
+});
+
+test('индексы, UV и цвета в допустимых пределах', () => {
+  const world = new World({ size: 16, stoneDepth: 2 });
+  world.set(0, 1, 0, BLOCK.STONE);
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+
+  assert.ok(data.vertexCount > 0);
+  assert.equal(data.uvs.length, data.vertexCount * 2);
+  assert.equal(data.colors.length, data.vertexCount * 3);
+  assert.equal(data.normals.length, data.vertexCount * 3);
+
+  for (const index of data.indices) {
+    assert.ok(index >= 0 && index < data.vertexCount, 'индекс вне диапазона: ' + index);
+  }
+  for (const uv of data.uvs) {
+    assert.ok(uv >= 0 && uv <= 1, 'UV вне [0,1]: ' + uv);
+  }
+  for (const color of data.colors) {
+    assert.ok(color > 0 && color <= 1, 'цвет AO вне (0,1]: ' + color);
+  }
+  for (let i = 0; i < data.normals.length; i += 3) {
+    const length = Math.hypot(data.normals[i], data.normals[i + 1], data.normals[i + 2]);
+    assert.ok(Math.abs(length - 1) < 1e-6, 'нормаль не единичная');
+  }
+});
+
+test('вершины не выходят за пределы чанка', () => {
+  const world = new World({ size: 32, stoneDepth: 2 });
+  const x0 = -16;
+  const z0 = -16;
+  const data = mesher.buildChunkData(world, x0, z0, 16);
+  for (let i = 0; i < data.positions.length; i += 3) {
+    const x = data.positions[i];
+    const y = data.positions[i + 1];
+    const z = data.positions[i + 2];
+    assert.ok(x >= x0 && x <= x0 + 16, 'x вне чанка: ' + x);
+    assert.ok(z >= z0 && z <= z0 + 16, 'z вне чанка: ' + z);
+    assert.ok(y >= world.minY && y <= world.maxY + 1, 'y вне мира: ' + y);
+  }
+});
+
+test('ambient occlusion затемняет угол у соседнего блока', () => {
+  const world = emptyWorld(16, 0);
+  world.set(0, 0, 0, BLOCK.GRASS);
+  world.set(1, 1, 0, BLOCK.STONE); // блок над правым соседом
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+  const shades = new Set(data.colors);
+  assert.ok(shades.size > 1, 'должны быть разные уровни AO');
+  assert.ok(Math.min(...shades) < 1, 'хотя бы один угол должен быть темнее');
+  assert.equal(Math.max(...shades), 1);
+});
+
+test('атлас: 4 тайла, у травы разные тайлы для верха и боков', () => {
+  assert.equal(mesher.ATLAS_TILES, 4);
+  assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.top, 0);
+  assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.side, 1);
+  assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.bottom, 2);
+  assert.equal(BLOCK_INFO[BLOCK.STONE].tiles.top, 3);
+
+  const world = emptyWorld(16, 0);
+  world.set(0, 0, 0, BLOCK.GRASS);
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+
+  // каждая грань — это 4 вершины подряд; тайл определяем по минимальному u
+  const byFaceKind = {};
+  for (let vertex = 0; vertex + 3 < data.vertexCount; vertex += 4) {
+    const normal = data.normals[vertex * 3 + 1];
+    const us = [0, 1, 2, 3].map((i) => data.uvs[(vertex + i) * 2]);
+    const tile = Math.round(Math.min(...us) * mesher.ATLAS_TILES);
+    if (normal > 0.5) byFaceKind.top = tile;
+    else if (normal < -0.5) byFaceKind.bottom = tile;
+    else byFaceKind.side = tile;
+  }
+  assert.deepEqual(byFaceKind, { top: 0, bottom: 2, side: 1 });
+});
+
+test('обход вершин: все треугольники смотрят наружу', () => {
+  const world = emptyWorld(16, 0);
+  world.set(0, 0, 0, BLOCK.GRASS);
+  world.set(2, 0, 0, BLOCK.STONE);
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+
+  const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+  const cross = (u, v) => [
+    u[1] * v[2] - u[2] * v[1],
+    u[2] * v[0] - u[0] * v[2],
+    u[0] * v[1] - u[1] * v[0]
+  ];
+  const vertex = (index) => [
+    data.positions[index * 3],
+    data.positions[index * 3 + 1],
+    data.positions[index * 3 + 2]
+  ];
+  const normal = (index) => [
+    data.normals[index * 3],
+    data.normals[index * 3 + 1],
+    data.normals[index * 3 + 2]
+  ];
+
+  for (let i = 0; i < data.indices.length; i += 3) {
+    const ia = data.indices[i];
+    const ib = data.indices[i + 1];
+    const ic = data.indices[i + 2];
+    const face = cross(sub(vertex(ib), vertex(ia)), sub(vertex(ic), vertex(ia)));
+    const length = Math.hypot(face[0], face[1], face[2]);
+    assert.ok(length > 1e-9, 'вырожденный треугольник');
+    const expected = normal(ia);
+    const dot = (face[0] * expected[0] + face[1] * expected[1] + face[2] * expected[2]) / length;
+    assert.ok(dot > 0.999, 'треугольник смотрит внутрь, dot=' + dot);
+  }
+});
+
+test('данные меша превращаются в BufferGeometry three.js', () => {
+  const world = new World({ size: 16, stoneDepth: 2 });
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uvs, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(data.colors, 3));
+  geometry.setIndex(data.indices);
+  geometry.computeBoundingSphere();
+
+  assert.equal(geometry.attributes.position.count, data.vertexCount);
+  assert.equal(geometry.index.count, data.indices.length);
+  assert.ok(geometry.boundingSphere.radius > 1);
+  geometry.dispose();
+});
+
+/* ------------------------------------------------------ файлы версий */
+
+section('Версии и файлы');
+
+function readFile(file) {
+  return fs.readFileSync(path.join(ROOT, file), 'utf8');
+}
+
+function fileExists(file) {
+  return fs.existsSync(path.join(ROOT, file));
+}
+
+test('в манифесте есть версии и все файлы на месте', () => {
+  assert.ok(Array.isArray(manifest.versions));
+  assert.ok(manifest.versions.length >= 3);
+  for (const version of manifest.versions) {
+    assert.equal(typeof version.id, 'string');
+    assert.equal(typeof version.entry, 'string');
+    assert.ok(fileExists(version.entry), 'нет файла версии: ' + version.entry);
+    const dir = path.dirname(version.entry);
+    assert.ok(fileExists(path.join(dir, 'config.js')), 'нет config.js в ' + dir);
+    assert.ok(version.entry.startsWith('versions/' + version.id + '/'), 'entry не совпадает с id: ' + version.id);
+  }
+});
+
+test('все версии ссылаются на существующие ресурсы', () => {
+  for (const version of manifest.versions) {
+    const html = readFile(version.entry);
+    const dir = path.dirname(version.entry);
+    const refs = [];
+    const pattern = /(?:src|href)="([^"]+)"/g;
+    let match;
+    while ((match = pattern.exec(html)) !== null) refs.push(match[1]);
+    assert.ok(refs.length >= 5, 'в ' + version.entry + ' слишком мало подключений');
+    for (const ref of refs) {
+      const resolved = path.normalize(path.join(dir, ref));
+      assert.ok(fileExists(resolved), 'в ' + version.entry + ' нет файла ' + ref);
+    }
+    assert.ok(refs.some((ref) => ref.indexOf('engine.js') !== -1), 'нет движка в ' + version.entry);
+  }
+});
+
+test('config.js каждой версии вызывает CrAIftMine.start', () => {
+  for (const version of manifest.versions) {
+    const dir = path.dirname(version.entry);
+    const config = readFile(path.join(dir, 'config.js'));
+    assert.ok(config.indexOf('CrAIftMine.start') !== -1, 'config.js без start: ' + dir);
+    assert.ok(config.indexOf("id: '" + version.id + "'") !== -1, 'id в config.js не совпадает: ' + dir);
+  }
+});
+
+test('лаунчер и его ресурсы на месте', () => {
+  for (const file of [
+    'launcher/ui/index.html',
+    'launcher/ui/style.css',
+    'launcher/ui/launcher.js',
+    'launcher/ui/icon.png',
+    'launcher/ui/favicon.png',
+    'launcher/electron/build/icon.ico',
+    'shared/assets/icon.png',
+    'shared/assets/favicon.png',
+    'launcher/electron/main.js',
+    'launcher/electron/preload.js',
+    'launcher/electron/package.json',
+    'launcher/electron/start-launcher.bat',
+    'launcher/electron/build-windows.bat',
+    'launcher/windows/Play.bat',
+    'launcher/windows/launcher.ps1',
+    'shared/hud.css',
+    'shared/vendor/three.min.js'
+  ]) {
+    assert.ok(fileExists(file), 'нет файла: ' + file);
+  }
+});
+
+test('в лаунчере нет абсолютных путей, всё работает из любой папки', () => {
+  const launcher = readFile('launcher/ui/launcher.js');
+  assert.ok(launcher.indexOf('../../versions/manifest.js') !== -1);
+  for (const version of manifest.versions) {
+    assert.ok(version.entry.indexOf('..') === -1);
+  }
+});
+
+console.log('\n' + (failed ? 'ПРОВАЛЕНО: ' + failed + ', пройдено: ' + passed : 'Все тесты пройдены: ' + passed));
+process.exit(failed ? 1 : 0);
