@@ -29,6 +29,10 @@
     saveSlot: null,
     autosave: true,
     sounds: true,
+    hills: 0,
+    dirtDepth: 0,
+    hotbar: false,
+    intro: '',
     reach: 6,
     chunkSize: 16,
     sensitivity: 0.0022
@@ -72,7 +76,7 @@
 
   function createAtlasTexture(THREE) {
     var TILE = 16;
-    var TILES = CM.ATLAS_TILES || 4;
+    var TILES = CM.ATLAS_TILES || 8;
     var canvas = global.document.createElement('canvas');
     canvas.width = TILE * TILES;
     canvas.height = TILE;
@@ -80,6 +84,11 @@
     if (!ctx) return null;
 
     var rand = mulberry32(0xc0ffee);
+
+    function hexToRgb(hex) {
+      var value = parseInt(String(hex).replace('#', ''), 16);
+      return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+    }
 
     function paint(tileIndex, colorFn) {
       for (var y = 0; y < TILE; y++) {
@@ -121,6 +130,58 @@
       var k = 0.8 + n * 0.3;
       var blotch = ((x * 3 + y * 5) % 11 < 2) ? 0.86 : 1;
       return [128 * k * blotch, 128 * k * blotch, 134 * k * blotch];
+    });
+
+    // 4 — булыжник: крупные округлые камни со швами
+    paint(4, function (x, y, n) {
+      var row = Math.floor(y / 5);
+      var offset = row % 2 ? 2 : 0;
+      var cellX = Math.floor((x + offset) / 5);
+      var seam = y % 5 === 4 || (x + offset) % 5 === 4;
+      var tones = ['#7f8086', '#8c8d93', '#73747a', '#94959b', '#7a7b81'];
+      var rgb = hexToRgb(tones[(cellX * 7 + row * 13) % tones.length]);
+      if (seam) {
+        var dark = 0.45 + n * 0.1;
+        return [rgb[0] * dark, rgb[1] * dark, rgb[2] * dark];
+      }
+      var k = 0.92 + n * 0.18;
+      return [rgb[0] * k, rgb[1] * k, rgb[2] * k];
+    });
+
+    // 5 — доски: горизонтальные половицы со швами и волокнами
+    paint(5, function (x, y, n) {
+      var board = Math.floor(y / 4);
+      var seam = y % 4 === 3;
+      var joint = (x + board * 5) % 16 === 0;
+      var grain = ((x * 7 + y * 3 + board * 11) % 9 === 0) ? 0.88 : 1;
+      var tones = ['#bd9155', '#b58a4f', '#a97f47', '#c09456'];
+      var rgb = hexToRgb(tones[board % tones.length]);
+      if (seam) return [rgb[0] * 0.62, rgb[1] * 0.62, rgb[2] * 0.6];
+      if (joint) return [rgb[0] * 0.72, rgb[1] * 0.7, rgb[2] * 0.66];
+      var k = (0.92 + n * 0.16) * grain;
+      return [rgb[0] * k, rgb[1] * k, rgb[2] * k];
+    });
+
+    // 6 — кирпичи: кладка со светлым раствором
+    paint(6, function (x, y, n) {
+      var row = Math.floor(y / 4);
+      var shifted = (x + (row % 2 ? 4 : 0)) % 8;
+      var mortar = y % 4 === 3 || shifted === 7;
+      var tones = ['#a5503c', '#b25a44', '#944838', '#ad5540'];
+      var rgb = hexToRgb(tones[(row * 3 + Math.floor(shifted / 4)) % tones.length]);
+      if (mortar) {
+        var m = 0.92 + n * 0.12;
+        return [196 * m, 186 * m, 172 * m];
+      }
+      var k = 0.9 + n * 0.2;
+      return [rgb[0] * k, rgb[1] * k, rgb[2] * k];
+    });
+
+    // 7 — шерсть: мягкий светлый пух
+    paint(7, function (x, y, n) {
+      var fluff = ((x * 5 + y * 7) % 5 === 0) ? 0.94 : 1;
+      var k = (0.94 + n * 0.1) * fluff;
+      return [236 * k, 233 * k, 224 * k];
     });
 
     var texture = new THREE.CanvasTexture(canvas);
@@ -169,7 +230,9 @@
       size: config.worldSize,
       grassLevel: config.grassLevel,
       stoneDepth: config.stoneDepth,
-      buildHeight: config.buildHeight
+      buildHeight: config.buildHeight,
+      hills: config.hills,
+      dirtDepth: config.dirtDepth
     });
 
     var player = {
@@ -444,6 +507,7 @@
     var hintParts = ['WASD — идти', 'Пробел — прыжок', 'Shift — бег'];
     if (config.canBreak) hintParts.push('ЛКМ — сломать');
     if (config.canPlace) hintParts.push('ПКМ — поставить');
+    if (config.hotbar) hintParts.push('1–7 — блок');
     if (config.canFly) hintParts.push('F — полёт');
     if (config.debugPanel) hintParts.push('F3 — отладка');
     hintParts.push('ESC — пауза');
@@ -458,6 +522,71 @@
       var ruleBlock = createEl('span', 'mc-rule-block', rulePanel);
       ruleSwatch = createEl('i', 'mc-swatch', ruleBlock);
       ruleName = textEl('span', 'mc-rule-name', ruleBlock, '—');
+    }
+
+    /* -------------------------------------------------------------- хотбар */
+
+    var hotbar = null;
+    var hotbarSlots = [];
+    var selectedSlot = 0;
+
+    if (config.hotbar) {
+      var hotbarTypes = [];
+      Object.keys(BLOCK_INFO).forEach(function (idKey) {
+        var info = BLOCK_INFO[idKey];
+        if (info && info.placeable) hotbarTypes.push(info.id);
+      });
+      hotbarTypes.sort(function (a, b) { return a - b; });
+
+      hotbarSlots = [{ type: null, name: 'Авто', color: '#8fbf74' }].concat(hotbarTypes.map(function (id) {
+        return { type: id, name: BLOCK_INFO[id].name, color: BLOCK_INFO[id].color };
+      }));
+
+      hotbar = createEl('div', 'mc-hotbar', hud);
+      hotbarSlots.forEach(function (slot, index) {
+        var el = createEl('button', 'mc-slot' + (index === 0 ? ' is-active' : ''), hotbar);
+        el.type = 'button';
+        el.setAttribute('data-slot', String(index));
+        el.setAttribute('data-block', slot.type === null ? 'auto' : BLOCK_INFO[slot.type].key);
+        el.setAttribute('title', slot.name + ' — клавиша ' + (index + 1));
+        var swatch = createEl('i', 'mc-slot-swatch', el);
+        if (slot.type === null) {
+          swatch.classList.add('mc-slot-auto');
+          swatch.textContent = 'А';
+        } else {
+          swatch.style.background = slot.color;
+        }
+        textEl('span', 'mc-slot-name', el, slot.name);
+        textEl('span', 'mc-slot-key', el, String(index + 1));
+        el.addEventListener('click', function (event) {
+          event.stopPropagation();
+          selectSlot(index);
+        });
+      });
+    }
+
+    function selectSlot(index) {
+      if (!hotbarSlots.length) return;
+      var next = ((index % hotbarSlots.length) + hotbarSlots.length) % hotbarSlots.length;
+      if (next === selectedSlot) return;
+      selectedSlot = next;
+      if (hotbar) {
+        var nodes = hotbar.querySelectorAll('.mc-slot');
+        for (var i = 0; i < nodes.length; i++) {
+          nodes[i].classList.toggle('is-active', i === selectedSlot);
+        }
+      }
+      toast('Блок: ' + hotbarSlots[selectedSlot].name);
+      ruleKey = '';
+    }
+
+    /** Какой блок поставится в клетку (x, y, z) при текущем выборе в хотбаре. */
+    function placeTypeAt(y, x, z) {
+      var slot = hotbarSlots[selectedSlot];
+      if (!slot || slot.type === null || slot.type === undefined) {
+        return world.blockTypeForY(y, x, z);
+      }
+      return slot.type;
     }
 
     var debugEl = createEl('pre', 'mc-debug is-hidden', hud);
@@ -483,6 +612,7 @@
         ['ПКМ', config.canPlace ? 'поставить блок' : 'недоступно']
       ];
       if (config.canFly) rows.push(['F', 'режим полёта'], ['Ctrl', 'вниз (в полёте)']);
+      if (config.hotbar) rows.push(['1–7', 'выбор блока'], ['Колесо', 'следующий блок']);
       if (config.debugPanel) rows.push(['F3', 'отладка']);
       if (config.sounds) rows.push(['M', 'звук']);
       rows.push(['ESC', 'пауза']);
@@ -510,6 +640,15 @@
       }).join('') + '</div>';
     }
 
+    function introText() {
+      if (config.intro) return config.intro;
+      var shape = config.hills ? 'Холмистый мир' : 'Плоский мир';
+      var blocks = config.hotbar
+        ? 'из травы, камня, булыжника, досок, кирпичей и шерсти'
+        : 'из травы и камня';
+      return shape + ' ' + blocks + '. Кликните по миру, чтобы захватить курсор.';
+    }
+
     var startOverlay = createEl('div', 'mc-overlay', document.body);
     startOverlay.innerHTML =
       '<div class="mc-panel">' +
@@ -517,7 +656,7 @@
       '    <h1>CrAIftMine</h1>' +
       '    <span class="mc-panel-tag">' + safeText(config.version) + (config.tagline ? ' · ' + safeText(config.tagline) : '') + '</span>' +
       '  </div>' +
-      '  <p class="mc-panel-text">Плоский мир из травы и камня. Кликните по миру, чтобы захватить курсор.</p>' +
+      '  <p class="mc-panel-text">' + safeText(introText()) + '</p>' +
       chipsMarkup +
       '  <button type="button" class="mc-btn mc-btn-primary" data-action="play">Играть</button>' +
       '  <div class="mc-keys">' + keysMarkup() + '</div>' +
@@ -625,7 +764,7 @@
       }
       if (world.isSolid(tx, ty, tz)) return;
       if (blockHitsPlayer(tx, ty, tz)) return;
-      var type = world.blockTypeForY(ty);
+      var type = placeTypeAt(ty, tx, tz);
       world.set(tx, ty, tz, type);
       markBlockDirty(tx, tz);
       playSound('place');
@@ -702,6 +841,11 @@
         debugEl.classList.toggle('is-hidden', !debugVisible);
         return;
       }
+      if (config.hotbar && /^Digit[1-9]$/.test(event.code)) {
+        event.preventDefault();
+        selectSlot(parseInt(event.code.slice(5), 10) - 1);
+        return;
+      }
       if (event.code === 'KeyM') {
         if (!config.sounds) return;
         soundEnabled = !soundEnabled;
@@ -719,6 +863,14 @@
       }
       if (event.code === 'Space') player.wantJump = true;
       keys.add(event.code);
+    }
+
+    if (config.hotbar) {
+      canvas.addEventListener('wheel', function (event) {
+        if (!isRunning()) return;
+        event.preventDefault();
+        selectSlot(selectedSlot + (event.deltaY > 0 ? 1 : -1));
+      }, { passive: false });
     }
 
     document.addEventListener('keydown', onKeyDown);
@@ -1008,7 +1160,7 @@
         var ty = hit.y + hit.ny;
         var tz = hit.z + hit.nz;
         if (world.inBounds(tx, ty, tz) && !world.isSolid(tx, ty, tz) && !blockHitsPlayer(tx, ty, tz)) {
-          placeType = world.blockTypeForY(ty);
+          placeType = placeTypeAt(ty, tx, tz);
         }
       }
 
@@ -1064,7 +1216,8 @@
         'XYZ: ' + player.x.toFixed(2) + ' / ' + player.y.toFixed(2) + ' / ' + player.z.toFixed(2),
         'Блоков: ' + world.count() + ' · чанков: ' + chunkMeshes.size + ' / ' + (chunksPerSide * chunksPerSide),
         'Сломано: ' + stats.broken + ' · поставлено: ' + stats.placed,
-        'Мир: ' + world.size + '×' + world.size + ' · уровень травы: ' + world.grassLevel,
+        'Мир: ' + world.size + '×' + world.size + ' · рельеф: ' + (world.hills ? 'холмы до ' + world.hills : 'плоский'),
+        'Блок: ' + (hotbarSlots.length ? hotbarSlots[selectedSlot].name : '—'),
         'Полёт: ' + (player.flying ? 'да' : 'нет') + ' · на земле: ' + (player.onGround ? 'да' : 'нет')
       ];
       debugEl.textContent = lines.join('\n');
@@ -1117,7 +1270,15 @@
       load: function () { return loadWorld(false); },
       rebuild: rebuildAllChunks,
       respawn: respawn,
-      toast: toast
+      toast: toast,
+      hotbar: hotbar,
+      selectSlot: selectSlot,
+      selectedBlock: function () {
+        var slot = hotbarSlots[selectedSlot];
+        if (!slot) return null;
+        return slot.type === null ? 'auto' : BLOCK_INFO[slot.type].key;
+      },
+      placeTypeAt: placeTypeAt
     };
     CM.game = game;
     global.craiftmine = game;

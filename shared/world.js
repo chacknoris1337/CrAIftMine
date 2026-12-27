@@ -2,9 +2,14 @@
  * CrAIftMine — voxel world model.
  * Чистая логика: никакого DOM и никакого WebGL. Можно гонять в Node (см. tests/).
  *
- * Мир плоский: слой травы на уровне grassLevel, под ним stoneDepth слоёв камня.
- * Правило постройки: блок, поставленный ровно на уровень травы, становится травой,
- * в любом другом слое — камнем.
+ * Мир по умолчанию плоский: слой травы на уровне grassLevel, под ним камень.
+ * Если задан `hills`, поверхность становится холмистой: высота каждой колонки
+ * считается детерминированным шумом, сверху трава, под ней слой земли (`dirtDepth`),
+ * ниже — камень.
+ *
+ * Правило постройки: блок, поставленный ровно на поверхность колонки, становится
+ * травой, в любом другом слое — камнем. В версиях с хотбаром игрок может выбрать
+ * конкретный блок — тогда ставится он.
  */
 (function (root, factory) {
   'use strict';
@@ -24,19 +29,63 @@
   var BLOCK = {
     AIR: 0,
     GRASS: 1,
-    STONE: 2
+    STONE: 2,
+    DIRT: 3,
+    COBBLESTONE: 4,
+    PLANKS: 5,
+    BRICKS: 6,
+    WOOL: 7
   };
 
-  // tiles: индексы тайлов в атласе (0 — трава сверху, 1 — бок травы, 2 — земля, 3 — камень)
+  /*
+   * tiles: индексы тайлов в атласе (ширина атласа — 8 тайлов):
+   *   0 — трава сверху, 1 — бок травы, 2 — земля, 3 — камень,
+   *   4 — булыжник, 5 — доски, 6 — кирпичи, 7 — шерсть.
+   * placeable: попадает ли блок в хотбар версии с выбором блоков.
+   */
   var BLOCK_INFO = {
-    0: { id: 0, key: 'air', name: 'Воздух', tiles: { top: 0, side: 0, bottom: 0 } },
-    1: { id: 1, key: 'grass', name: 'Трава', tiles: { top: 0, side: 1, bottom: 2 }, color: '#6aaa44' },
-    2: { id: 2, key: 'stone', name: 'Камень', tiles: { top: 3, side: 3, bottom: 3 }, color: '#808086' }
+    0: { id: 0, key: 'air', name: 'Воздух', tiles: { top: 0, side: 0, bottom: 0 }, placeable: false },
+    1: { id: 1, key: 'grass', name: 'Трава', tiles: { top: 0, side: 1, bottom: 2 }, color: '#6aaa44', placeable: true },
+    2: { id: 2, key: 'stone', name: 'Камень', tiles: { top: 3, side: 3, bottom: 3 }, color: '#808086', placeable: true },
+    3: { id: 3, key: 'dirt', name: 'Земля', tiles: { top: 2, side: 2, bottom: 2 }, color: '#8a6444', placeable: false },
+    4: { id: 4, key: 'cobblestone', name: 'Булыжник', tiles: { top: 4, side: 4, bottom: 4 }, color: '#7d7d82', placeable: true },
+    5: { id: 5, key: 'planks', name: 'Доски', tiles: { top: 5, side: 5, bottom: 5 }, color: '#b58a4f', placeable: true },
+    6: { id: 6, key: 'bricks', name: 'Кирпичи', tiles: { top: 6, side: 6, bottom: 6 }, color: '#a5503c', placeable: true },
+    7: { id: 7, key: 'wool', name: 'Шерсть', tiles: { top: 7, side: 7, bottom: 7 }, color: '#ecebe4', placeable: true }
   };
 
   var AIR = BLOCK.AIR;
   var GRASS = BLOCK.GRASS;
   var STONE = BLOCK.STONE;
+  var DIRT = BLOCK.DIRT;
+
+  /* ------------------------------------------------------------- рельеф */
+
+  function hash2(x, z, seed) {
+    var h = Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263) + Math.imul(seed | 0, 362437);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+
+  function smoothStep(t) {
+    return t * t * (3 - 2 * t);
+  }
+
+  /** Гладкий value-noise в точках (x, z), значения 0..1. */
+  function valueNoise(x, z, seed) {
+    var x0 = Math.floor(x);
+    var z0 = Math.floor(z);
+    var tx = smoothStep(x - x0);
+    var tz = smoothStep(z - z0);
+    var a = hash2(x0, z0, seed);
+    var b = hash2(x0 + 1, z0, seed);
+    var c = hash2(x0, z0 + 1, seed);
+    var d = hash2(x0 + 1, z0 + 1, seed);
+    var top = a + (b - a) * tx;
+    var bottom = c + (d - c) * tx;
+    return top + (bottom - top) * tz;
+  }
 
   function World(options) {
     var o = options || {};
@@ -44,6 +93,9 @@
     this.grassLevel = o.grassLevel === undefined ? 0 : o.grassLevel | 0;
     this.stoneDepth = o.stoneDepth === undefined ? 3 : Math.max(0, o.stoneDepth | 0);
     this.buildHeight = o.buildHeight === undefined ? 32 : Math.max(1, o.buildHeight | 0);
+    this.hills = o.hills === undefined ? 0 : Math.max(0, o.hills | 0);
+    this.dirtDepth = o.dirtDepth === undefined ? 0 : Math.max(0, o.dirtDepth | 0);
+    this.seed = o.seed === undefined ? 1 : o.seed | 0;
 
     this.minX = -Math.floor(this.size / 2);
     this.maxX = this.minX + this.size - 1;
@@ -73,17 +125,38 @@
     return this.inBoundsXZ(x, z) && this.inBoundsY(y);
   };
 
-  /** Слой «уровня травы» — единственный, где новые блоки становятся травой. */
-  World.prototype.blockTypeForY = function (y) {
-    return y === this.grassLevel ? GRASS : STONE;
+  /** Высота поверхности колонки: 0 при плоском мире, 0..hills при холмах. */
+  World.prototype.hillHeight = function (x, z) {
+    if (!this.hills) return 0;
+    var broad = valueNoise(x / 26, z / 26, this.seed);
+    var medium = valueNoise(x / 11, z / 11, this.seed + 17);
+    var fine = valueNoise(x / 5, z / 5, this.seed + 41);
+    var mixed = broad * 0.62 + medium * 0.28 + fine * 0.10;
+    return Math.round(mixed * this.hills);
+  };
+
+  /** y-координата верхнего блока (травы) в колонке. */
+  World.prototype.surfaceAt = function (x, z) {
+    if (!this.hills) return this.grassLevel;
+    return this.grassLevel + this.hillHeight(x, z);
+  };
+
+  /** Слой «уровня травы»: единственный, где автоматический блок становится травой. */
+  World.prototype.blockTypeForY = function (y, x, z) {
+    var surface = (x === undefined || z === undefined)
+      ? this.grassLevel
+      : this.surfaceAt(x | 0, z | 0);
+    return y === surface ? GRASS : STONE;
   };
 
   /** Каким был бы мир до любых действий игрока (нужно для сохранений и диффов). */
   World.prototype.baselineAt = function (x, y, z) {
     if (!this.inBounds(x, y, z)) return AIR;
-    if (y === this.grassLevel) return GRASS;
-    if (y < this.grassLevel) return STONE;
-    return AIR;
+    var surface = this.surfaceAt(x, z);
+    if (y > surface) return AIR;
+    if (y === surface) return GRASS;
+    if (y >= surface - this.dirtDepth) return DIRT;
+    return STONE;
   };
 
   World.prototype.get = function (x, y, z) {
@@ -112,8 +185,13 @@
     this.blocks.clear();
     for (var x = this.minX; x <= this.maxX; x++) {
       for (var z = this.minZ; z <= this.maxZ; z++) {
-        for (var y = this.minY; y <= this.grassLevel; y++) {
-          this.blocks.set(x + ',' + y + ',' + z, y === this.grassLevel ? GRASS : STONE);
+        var surface = this.surfaceAt(x, z);
+        var dirtBottom = surface - this.dirtDepth;
+        for (var y = this.minY; y <= surface; y++) {
+          var type = STONE;
+          if (y === surface) type = GRASS;
+          else if (y >= dirtBottom && this.dirtDepth > 0) type = DIRT;
+          this.blocks.set(x + ',' + y + ',' + z, type);
         }
       }
     }

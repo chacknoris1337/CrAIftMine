@@ -167,12 +167,28 @@ const activeId = (dom) => {
   });
 
   await test('стрелки выбирают версии по истории', () => {
+    const at = (index) => 'v' + manifest.versions[index].version;
     browserDocument.dispatchEvent(new browserWindow.KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true }));
-    assert.equal(versionNumber(browserDom), 'v1.1.0');
+    assert.equal(versionNumber(browserDom), at(1));
     browserDocument.dispatchEvent(new browserWindow.KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true }));
-    assert.equal(versionNumber(browserDom), 'v1.0.0');
+    assert.equal(versionNumber(browserDom), at(2));
     browserDocument.dispatchEvent(new browserWindow.KeyboardEvent('keydown', { code: 'ArrowUp', bubbles: true }));
-    assert.equal(versionNumber(browserDom), 'v1.1.0');
+    assert.equal(versionNumber(browserDom), at(1));
+
+    // возвращаем актуальную версию, дальше её проверяют другие тесты
+    browserDocument.querySelector('[data-role="latest"]')
+      .dispatchEvent(new browserWindow.MouseEvent('click', { bubbles: true }));
+    assert.equal(versionNumber(browserDom), at(0));
+  });
+
+  await test('в карточке видны рельеф, число блоков и хотбар', () => {
+    const specs = browserDocument.querySelector('.specs').textContent;
+    assert.ok(specs.indexOf('холмы до ' + latest.hills) !== -1, 'нет строки про рельеф');
+    assert.ok(specs.indexOf(String(latest.blocks)) !== -1, 'нет числа блоков');
+    const keys = browserDocument.querySelector('.keys').textContent;
+    assert.ok(keys.indexOf('1–7') !== -1, 'в управлении нет выбора блока');
+    const rules = browserDocument.querySelector('.rules').textContent;
+    assert.ok(rules.indexOf('хотбаре') !== -1, 'нет пояснения про выбранный блок');
   });
 
   await test('в карточке есть управление и правило блоков', () => {

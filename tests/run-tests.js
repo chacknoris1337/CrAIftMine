@@ -117,6 +117,139 @@ test('baselineAt совпадает с генерацией', () => {
   assert.equal(mismatches, 0);
 });
 
+/* -------------------------------------------------------------- блоки */
+
+section('Новые блоки');
+
+test('в игре шесть блоков плюс земля для генерации', () => {
+  const names = Object.keys(BLOCK_INFO).map((id) => BLOCK_INFO[id].name);
+  for (const name of ['Трава', 'Камень', 'Булыжник', 'Доски', 'Кирпичи', 'Шерсть']) {
+    assert.ok(names.includes(name), 'нет блока ' + name);
+  }
+  assert.equal(BLOCK.DIRT, 3, 'земля потеряла свой id');
+  assert.equal(BLOCK.COBBLESTONE, 4);
+  assert.equal(BLOCK.PLANKS, 5);
+  assert.equal(BLOCK.BRICKS, 6);
+  assert.equal(BLOCK.WOOL, 7);
+
+  const placeable = Object.keys(BLOCK_INFO)
+    .map((id) => BLOCK_INFO[id])
+    .filter((info) => info.placeable);
+  assert.equal(placeable.length, 6, 'в хотбаре должно быть шесть блоков');
+  assert.ok(!BLOCK_INFO[BLOCK.DIRT].placeable, 'земля не попадает в хотбар');
+});
+
+test('у каждого блока свои тайлы атласа и свой цвет для HUD', () => {
+  const used = new Set();
+  for (const id of [BLOCK.GRASS, BLOCK.STONE, BLOCK.DIRT, BLOCK.COBBLESTONE, BLOCK.PLANKS, BLOCK.BRICKS, BLOCK.WOOL]) {
+    const info = BLOCK_INFO[id];
+    assert.ok(info.color, 'нет цвета у блока ' + info.name);
+    for (const kind of ['top', 'side', 'bottom']) {
+      const tile = info.tiles[kind];
+      assert.ok(Number.isInteger(tile) && tile >= 0 && tile < mesher.ATLAS_TILES, 'тайл вне атласа: ' + info.name);
+    }
+    used.add(info.tiles.side);
+  }
+  assert.equal(used.size, 7, 'блоки должны выглядеть по-разному');
+});
+
+test('мешер: новые блоки рисуются своими тайлами', () => {
+  const world = emptyWorld(16, 0);
+  world.set(0, 0, 0, BLOCK.PLANKS);
+  world.set(2, 0, 0, BLOCK.BRICKS);
+  world.set(4, 0, 0, BLOCK.WOOL);
+  world.set(6, 0, 0, BLOCK.COBBLESTONE);
+  const data = mesher.buildChunkData(world, -8, -8, 16);
+
+  const tiles = new Set();
+  for (let vertex = 0; vertex + 3 < data.vertexCount; vertex += 4) {
+    const us = [0, 1, 2, 3].map((i) => data.uvs[(vertex + i) * 2]);
+    tiles.add(Math.round(Math.min(...us) * mesher.ATLAS_TILES));
+  }
+  assert.deepEqual([...tiles].sort((a, b) => a - b), [
+    BLOCK_INFO[BLOCK.COBBLESTONE].tiles.top,
+    BLOCK_INFO[BLOCK.PLANKS].tiles.top,
+    BLOCK_INFO[BLOCK.BRICKS].tiles.top,
+    BLOCK_INFO[BLOCK.WOOL].tiles.top
+  ]);
+  for (const uv of data.uvs) assert.ok(uv >= 0 && uv <= 1, 'UV вне [0,1]: ' + uv);
+});
+
+/* ------------------------------------------------------------- рельеф */
+
+section('Рельеф');
+
+test('холмистый мир: высота поверхности меняется, но не выходит за hills', () => {
+  const world = new World({ size: 64, hills: 4, dirtDepth: 3, stoneDepth: 6, buildHeight: 24 });
+  const heights = new Set();
+  for (let x = world.minX; x <= world.maxX; x += 3) {
+    for (let z = world.minZ; z <= world.maxZ; z += 3) {
+      const surface = world.surfaceAt(x, z);
+      heights.add(surface);
+      assert.ok(surface >= world.grassLevel, 'поверхность ниже уровня травы');
+      assert.ok(surface <= world.grassLevel + world.hills, 'поверхность выше лимита холмов');
+      assert.equal(world.get(x, surface, z), BLOCK.GRASS, 'сверху должна быть трава');
+      assert.equal(world.get(x, surface + 1, z), BLOCK.AIR, 'над поверхностью должен быть воздух');
+    }
+  }
+  assert.ok(heights.size >= 3, 'мир должен быть холмистым, а не плоским');
+});
+
+test('под травой лежит земля, ниже — камень', () => {
+  const world = new World({ size: 32, hills: 3, dirtDepth: 3, stoneDepth: 6 });
+  let checked = 0;
+  for (let x = world.minX; x <= world.maxX; x += 5) {
+    for (let z = world.minZ; z <= world.maxZ; z += 5) {
+      const surface = world.surfaceAt(x, z);
+      assert.equal(world.get(x, surface - 1, z), BLOCK.DIRT, 'под травой должна быть земля');
+      assert.equal(world.get(x, surface - 3, z), BLOCK.DIRT, 'слой земли толще одного блока');
+      assert.equal(world.get(x, surface - 4, z), BLOCK.STONE, 'ниже земли должен быть камень');
+      assert.equal(world.get(x, world.minY, z), BLOCK.STONE, 'самый низ — камень');
+      checked++;
+    }
+  }
+  assert.ok(checked > 0);
+});
+
+test('правило постройки учитывает рельеф колонки', () => {
+  const world = new World({ size: 32, hills: 4, dirtDepth: 2, stoneDepth: 6 });
+  let high = null;
+  for (let x = world.minX; x <= world.maxX && high === null; x++) {
+    for (let z = world.minZ; z <= world.maxZ; z++) {
+      if (world.surfaceAt(x, z) > world.grassLevel + 1) {
+        high = { x, z, surface: world.surfaceAt(x, z) };
+        break;
+      }
+    }
+  }
+  assert.ok(high, 'не нашлось холма для проверки');
+  assert.equal(world.blockTypeForY(high.surface, high.x, high.z), BLOCK.GRASS, 'на поверхности — трава');
+  assert.equal(world.blockTypeForY(high.surface + 1, high.x, high.z), BLOCK.STONE, 'выше поверхности — камень');
+  assert.equal(world.blockTypeForY(world.grassLevel, high.x, high.z), BLOCK.STONE, 'внутри холма — камень');
+});
+
+test('плоский мир остался прежним: без холмов и земли', () => {
+  const world = new World({ size: 16, stoneDepth: 2 });
+  assert.equal(world.hills, 0);
+  assert.equal(world.surfaceAt(3, 5), 0);
+  assert.equal(world.get(3, 0, 5), BLOCK.GRASS);
+  assert.equal(world.get(3, -1, 5), BLOCK.STONE);
+  assert.equal(world.get(3, -3, 5), BLOCK.AIR);
+});
+
+test('сохранение поверх холмов: baselineAt совпадает с генерацией', () => {
+  const world = new World({ size: 24, hills: 3, dirtDepth: 2, stoneDepth: 5 });
+  let mismatches = 0;
+  for (let x = world.minX; x <= world.maxX; x++) {
+    for (let z = world.minZ; z <= world.maxZ; z++) {
+      for (let y = world.minY; y <= world.maxY; y++) {
+        if (world.get(x, y, z) !== world.baselineAt(x, y, z)) mismatches++;
+      }
+    }
+  }
+  assert.equal(mismatches, 0);
+});
+
 /* ------------------------------------------------------------- raycast */
 
 section('Трассировка луча');
@@ -241,8 +374,8 @@ test('ambient occlusion затемняет угол у соседнего бло
   assert.equal(Math.max(...shades), 1);
 });
 
-test('атлас: 4 тайла, у травы разные тайлы для верха и боков', () => {
-  assert.equal(mesher.ATLAS_TILES, 4);
+test('атлас: 8 тайлов, у травы разные тайлы для верха и боков', () => {
+  assert.equal(mesher.ATLAS_TILES, 8);
   assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.top, 0);
   assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.side, 1);
   assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.bottom, 2);
@@ -363,7 +496,11 @@ test('история версий: даты, каналы, changelog, latest', (
     assert.ok(Number.isInteger(version.worldSize) && version.worldSize >= 16, 'нет размера мира');
     assert.ok(Number.isInteger(version.buildHeight) && version.buildHeight > 0, 'нет лимита высоты');
     assert.ok(Number.isInteger(version.reach) && version.reach > 0, 'нет дальности');
-    for (const flag of ['canPlace', 'canFly', 'saves', 'sounds', 'debug', 'highlight', 'rulePanel']) {
+    assert.ok(Number.isInteger(version.hills) && version.hills >= 0, 'нет высоты холмов');
+    assert.ok(Number.isInteger(version.dirtDepth) && version.dirtDepth >= 0, 'нет слоя земли');
+    assert.ok(version.hotbar ? version.blocks >= 3 : version.blocks === 2, 'число блоков не совпадает с хотбаром');
+    assert.ok(version.buildHeight > version.hills, 'лимит стройки должен быть выше холмов');
+    for (const flag of ['canPlace', 'canFly', 'saves', 'sounds', 'debug', 'highlight', 'rulePanel', 'hotbar']) {
       assert.equal(typeof version[flag], 'boolean', 'флаг ' + flag + ' должен быть boolean');
     }
   }
@@ -401,20 +538,28 @@ test('config.js каждой версии совпадает с манифест
     assert.equal(grab('debugPanel'), String(version.debug), 'debugPanel не совпадает: ' + version.id);
     assert.equal(grab('highlight'), String(version.highlight), 'highlight не совпадает: ' + version.id);
     assert.equal(grab('rulePanel'), String(version.rulePanel), 'rulePanel не совпадает: ' + version.id);
+    assert.equal(grab('hills'), String(version.hills), 'hills не совпадает: ' + version.id);
+    assert.equal(grab('dirtDepth'), String(version.dirtDepth), 'dirtDepth не совпадает: ' + version.id);
+    assert.equal(grab('hotbar'), String(version.hotbar), 'hotbar не совпадает: ' + version.id);
     assert.equal(grab('saveSlot') !== 'null', version.saves, 'сохранения не совпадают: ' + version.id);
   }
 });
 
 test('PowerShell-лаунчер сможет разобрать манифест', () => {
   const text = readFile('versions/manifest.js');
-  const pattern = /id:\s*'([^']+)'[\s\S]*?version:\s*'([^']+)'[\s\S]*?date:\s*'([^']+)'[\s\S]*?channel:\s*'([^']+)'[\s\S]*?title:\s*'([^']+)'[\s\S]*?entry:\s*'([^']+)'/g;
+  const pattern = /id:\s*'([^']+)'[\s\S]*?version:\s*'([^']+)'[\s\S]*?date:\s*'([^']+)'[\s\S]*?channel:\s*'([^']+)'[\s\S]*?title:\s*'([^']+)'[\s\S]*?entry:\s*'([^']+)'[\s\S]*?hills:\s*(\d+)[\s\S]*?blocks:\s*(\d+)/g;
   const found = [];
   let match;
   while ((match = pattern.exec(text)) !== null) {
-    found.push({ id: match[1], version: match[2], date: match[3], channel: match[4], title: match[5], entry: match[6] });
+    found.push({
+      id: match[1], version: match[2], date: match[3], channel: match[4], title: match[5],
+      entry: match[6], hills: Number(match[7]), blocks: Number(match[8])
+    });
   }
   assert.equal(found.length, manifest.versions.length, 'PowerShell-регулярка находит не все версии');
   assert.deepEqual(found.map((item) => item.id), manifest.versions.map((version) => version.id));
+  assert.deepEqual(found.map((item) => item.hills), manifest.versions.map((version) => version.hills));
+  assert.deepEqual(found.map((item) => item.blocks), manifest.versions.map((version) => version.blocks));
   const latestMatch = /latest:\s*'([^']+)'/.exec(text);
   assert.ok(latestMatch && latestMatch[1] === manifest.latest, 'PowerShell не сможет найти latest');
 });

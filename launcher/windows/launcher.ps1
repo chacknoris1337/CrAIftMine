@@ -32,7 +32,7 @@ function Read-CrManifest {
     $latestMatch = [regex]::Match($text, "latest:\s*'([^']+)'")
     $latest = if ($latestMatch.Success) { $latestMatch.Groups[1].Value } else { '' }
 
-    $pattern = "id:\s*'([^']+)'[\s\S]*?version:\s*'([^']+)'[\s\S]*?date:\s*'([^']+)'[\s\S]*?channel:\s*'([^']+)'[\s\S]*?title:\s*'([^']+)'[\s\S]*?entry:\s*'([^']+)'"
+    $pattern = "id:\s*'([^']+)'[\s\S]*?version:\s*'([^']+)'[\s\S]*?date:\s*'([^']+)'[\s\S]*?channel:\s*'([^']+)'[\s\S]*?title:\s*'([^']+)'[\s\S]*?entry:\s*'([^']+)'[\s\S]*?hills:\s*(\d+)[\s\S]*?blocks:\s*(\d+)"
 
     $list = @()
     foreach ($match in [regex]::Matches($text, $pattern)) {
@@ -43,6 +43,8 @@ function Read-CrManifest {
             Channel = $match.Groups[4].Value
             Title   = $match.Groups[5].Value
             Entry   = $match.Groups[6].Value
+            Hills   = [int]$match.Groups[7].Value
+            Blocks  = [int]$match.Groups[8].Value
         }
     }
 
@@ -70,7 +72,7 @@ function Show-Header($manifest) {
     Write-Host '  #                                                            #' -ForegroundColor DarkGreen
     Write-Host '  ##############################################################' -ForegroundColor DarkGreen
     Write-Host "     всего версий: $($manifest.Versions.Count)$latestText" -ForegroundColor DarkGray
-    Write-Host '     плоский мир: трава и камень, без установки' -ForegroundColor DarkGray
+    Write-Host '     без установки: версия открывается в браузере' -ForegroundColor DarkGray
     Write-Host ''
 }
 
@@ -117,6 +119,8 @@ while ($true) {
         Write-Host ("v{0}" -f $v.Version) -ForegroundColor Yellow -NoNewline
         Write-Host (" · {0} · {1}{2}" -f (Format-CrDate $v.Date), $channel, $latest) -ForegroundColor DarkGray
         Write-Host ("      {0}" -f $v.Title) -ForegroundColor Gray
+        $relief = if ($v.Hills -gt 0) { "холмы до $($v.Hills)" } else { 'плоский' }
+        Write-Host ("      блоков: {0} · рельеф: {1}" -f $v.Blocks, $relief) -ForegroundColor DarkGray
     }
 
     Write-Host ''

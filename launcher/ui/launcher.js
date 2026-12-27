@@ -248,6 +248,7 @@
       ['ПКМ', version.canPlace ? 'поставить блок' : 'недоступно в этой версии']
     ];
     if (version.canFly) rows.push(['F', 'режим полёта'], ['Ctrl', 'вниз (в полёте)']);
+    if (version.hotbar) rows.push(['1–7', 'выбор блока'], ['Колесо', 'следующий блок']);
     if (version.debug) rows.push(['F3', 'отладка']);
     if (version.sounds) rows.push(['M', 'звук']);
     rows.push(['ESC', 'пауза']);
@@ -316,6 +317,8 @@
       '    <h4>Параметры сборки</h4>' +
       '    <div class="specs">' +
       spec('Мир', version.worldSize + ' × ' + version.worldSize) +
+      spec('Рельеф', version.hills ? 'холмы до ' + version.hills : 'плоский') +
+      spec('Блоков', version.blocks || (version.hotbar ? 6 : 2)) +
       spec('Высота стройки', version.buildHeight) +
       spec('Дальность', version.reach) +
       spec('Полёт', version.canFly ? 'да' : 'нет') +
@@ -333,6 +336,9 @@
       '      <div class="rules">' +
       '        <div class="rule-line"><span class="rule-swatch" style="background:#6aaa44"></span>на уровне травы → Трава</div>' +
       '        <div class="rule-line"><span class="rule-swatch" style="background:#808086"></span>любой другой уровень → Камень</div>' +
+      (version.hotbar
+        ? '        <div class="rule-line"><span class="rule-swatch" style="background:#b58a4f"></span>выбранный в хотбаре блок ставится вместо правила</div>'
+        : '') +
       '      </div>' +
       '    </section>' +
       '  </div>' +

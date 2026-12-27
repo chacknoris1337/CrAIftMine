@@ -159,6 +159,21 @@ async function checkVersion(version) {
   assert.equal(game.config.highlight, version.highlight, 'highlight не совпадает с манифестом');
   assert.equal(game.config.rulePanel, version.rulePanel, 'rulePanel не совпадает с манифестом');
   assert.equal(!!document.querySelector('.mc-rule'), version.rulePanel, 'панель правила не совпадает с манифестом');
+  assert.equal(game.config.hills, version.hills, 'hills не совпадает с манифестом');
+  assert.equal(game.world.hills, version.hills, 'рельеф мира не совпадает с манифестом');
+  assert.equal(game.config.hotbar, version.hotbar, 'hotbar не совпадает с манифестом');
+  assert.equal(!!document.querySelector('.mc-hotbar'), version.hotbar, 'хотбар не совпадает с манифестом');
+  if (version.hotbar) {
+    const slots = document.querySelectorAll('.mc-hotbar .mc-slot');
+    assert.equal(slots.length, version.blocks + 1, 'в хотбаре должно быть «Авто» + ' + version.blocks + ' блоков');
+  }
+  if (version.hills) {
+    const heights = new Set();
+    for (let x = game.world.minX; x <= game.world.maxX; x += 8) {
+      for (let z = game.world.minZ; z <= game.world.maxZ; z += 8) heights.add(game.world.surfaceAt(x, z));
+    }
+    assert.ok(heights.size > 1, 'мир версии ' + version.id + ' должен быть холмистым');
+  }
 
   await wait(120);
   assert.ok(game.renderer.renders > 0, 'рендерер не отрисовал ни одного кадра');
@@ -193,11 +208,11 @@ async function checkVersion(version) {
   }
 
   test('манифест описывает всю историю версий', () => {
-    assert.equal(manifest.versions.length, 6);
+    assert.equal(manifest.versions.length, 7);
     assert.equal(manifest.versions[0].id, manifest.latest);
     assert.deepEqual(
       manifest.versions.map((version) => version.id),
-      ['1.2.0', '1.1.0', '1.0.0', '0.3.0', '0.2.0', '0.1.0']
+      ['1.3.0', '1.2.0', '1.1.0', '1.0.0', '0.3.0', '0.2.0', '0.1.0']
     );
   });
 

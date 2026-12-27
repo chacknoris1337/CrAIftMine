@@ -366,6 +366,106 @@ test('в игре не было ошибок JavaScript', () => {
   assert.deepEqual(harness.errors.map((error) => String(error && error.message ? error.message : error)), []);
 });
 
+/* ------------------------------------------- хотбар и новые блоки (1.3.0) */
+
+console.log('\nХотбар и новые блоки');
+
+const craft = createHarness({
+  id: '1.3.0',
+  version: 'v1.3.0',
+  worldSize: 48,
+  hills: 3,
+  dirtDepth: 2,
+  stoneDepth: 6,
+  buildHeight: 24,
+  hotbar: true
+});
+craft.frames(5);
+craft.click('[data-action="play"]');
+craft.frames(6);
+
+function faceDownAgain(harness) {
+  harness.game.player.flying = true;
+  harness.game.player.vx = 0;
+  harness.game.player.vy = 0;
+  harness.game.player.vz = 0;
+  harness.game.player.pitch = -Math.PI / 2 + 0.02;
+  harness.game.player.yaw = 0;
+  harness.frames(3);
+}
+
+test('в версии 1.3.0 есть хотбар из семи слотов', () => {
+  const slots = craft.document.querySelectorAll('.mc-hotbar .mc-slot');
+  assert.equal(slots.length, 7, 'слотов должно быть семь: «Авто» + шесть блоков');
+  assert.equal(slots[0].getAttribute('data-block'), 'auto');
+  const names = [...slots].map((slot) => slot.querySelector('.mc-slot-name').textContent);
+  assert.deepEqual(names, ['Авто', 'Трава', 'Камень', 'Булыжник', 'Доски', 'Кирпичи', 'Шерсть']);
+  assert.ok(slots[0].classList.contains('is-active'), 'по умолчанию выбран «Авто»');
+});
+
+test('клавиши 1–7 выбирают блок', () => {
+  craft.key('Digit5');
+  assert.equal(craft.game.selectedBlock(), 'planks');
+  const active = craft.document.querySelector('.mc-slot.is-active');
+  assert.equal(active.getAttribute('data-block'), 'planks', 'подсветка не переехала');
+  craft.key('Digit7');
+  assert.equal(craft.game.selectedBlock(), 'wool');
+});
+
+test('выбранный блок ставится вместо камня по умолчанию', () => {
+  craft.key('Digit7');
+  craft.game.player.flying = true;
+  craft.game.player.x = 0.5;
+  craft.game.player.y = 6;
+  craft.game.player.z = 0.5;
+  faceDownAgain(craft);
+  craft.mouseDown(2);
+  craft.frames(3);
+  craft.mouseUp(2);
+
+  const world = craft.game.world;
+  const surface = world.surfaceAt(0, 0);
+  assert.equal(world.get(0, surface + 1, 0), BLOCK.WOOL, 'должна появиться шерсть');
+});
+
+test('выбор «Авто» возвращает правило травы', () => {
+  craft.key('Digit1');
+  assert.equal(craft.game.selectedBlock(), 'auto');
+
+  const world = craft.game.world;
+  world.set(0, world.surfaceAt(0, 0) + 1, 0, BLOCK.AIR);
+  craft.game.rebuild();
+  faceDownAgain(craft);
+  craft.mouseDown(2);
+  craft.frames(3);
+  craft.mouseUp(2);
+  assert.equal(world.get(0, world.surfaceAt(0, 0) + 1, 0), BLOCK.STONE, 'над поверхностью снова камень');
+});
+
+test('колесо мыши переключает слот', () => {
+  craft.key('Digit1');
+  const before = craft.game.selectedBlock();
+  craft.game.renderer.domElement.dispatchEvent(new craft.window.WheelEvent('wheel', { deltaY: 120, bubbles: true }));
+  craft.frames(2);
+  assert.notEqual(craft.game.selectedBlock(), before, 'колесо не сменило блок');
+});
+
+test('мир версии 1.3.0 холмистый', () => {
+  const world = craft.game.world;
+  const heights = new Set();
+  for (let x = world.minX; x <= world.maxX; x += 4) {
+    for (let z = world.minZ; z <= world.maxZ; z += 4) heights.add(world.surfaceAt(x, z));
+  }
+  assert.ok(heights.size >= 2, 'рельеф должен быть неровным');
+  for (const height of heights) {
+    assert.ok(height <= world.grassLevel + world.hills, 'холм выше лимита');
+  }
+});
+
+test('в хотбарной версии нет ошибок JavaScript', () => {
+  assert.deepEqual(craft.errors.map((error) => String(error && error.message ? error.message : error)), []);
+});
+
 /* --------------------------------------------------- прототип 0.1.0 */
 
 console.log('\nВерсия-прототип (постройка отключена)');
