@@ -1,9 +1,10 @@
 /*
- * CrAIftMine Launcher — логика интерфейса.
- * Работает в двух режимах:
- *  • Electron (Windows-приложение): версии и запуск идут через window.launcherAPI;
- *  • браузер (file:// или http://): список версий подгружается из versions/manifest.js,
- *    «Играть» открывает игру в текущей вкладке.
+ * CrAIftMine Launcher — история версий и запуск выбранной сборки.
+ *
+ * Два режима работы:
+ *   • Electron (Windows-приложение): данные и запуск через window.launcherAPI (IPC);
+ *   • браузер (file:// или http://): список версий берётся из versions/manifest.js,
+ *     «Запустить» открывает игру в текущей вкладке.
  */
 (function () {
   'use strict';
@@ -13,17 +14,24 @@
   var selectedId = null;
 
   var els = {
-    list: document.getElementById('version-list'),
+    list: document.getElementById('release-list'),
     content: document.getElementById('content'),
     status: document.getElementById('status'),
     envBadge: document.getElementById('env-badge'),
     envInfo: document.getElementById('env-info'),
-    openFolder: document.getElementById('open-folder')
+    openFolder: document.getElementById('open-folder'),
+    latestChip: document.getElementById('latest-chip'),
+    versionCount: document.getElementById('version-count')
   };
 
-  function setStatus(text) {
-    els.status.textContent = text;
-  }
+  var CHANNELS = {
+    stable: { label: 'стабильная', accent: '#7fc95b' },
+    beta: { label: 'бета', accent: '#e0bd6a' },
+    prototype: { label: 'прототип', accent: '#8a97a8' },
+    archive: { label: 'архив', accent: '#76818e' }
+  };
+
+  /* ----------------------------------------------------------- утилиты */
 
   function escapeHtml(value) {
     return String(value === undefined || value === null ? '' : value)
@@ -33,8 +41,29 @@
       .replace(/"/g, '&quot;');
   }
 
+  function formatDate(isoDate) {
+    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || ''));
+    if (!match) return String(isoDate || '');
+    return match[3] + '.' + match[2] + '.' + match[1];
+  }
+
+  function channelOf(version) {
+    return CHANNELS[version.channel] || CHANNELS.prototype;
+  }
+
+  function versionLabel(version) {
+    return 'v' + version.version;
+  }
+
   function gameUrl(version) {
     return '../../' + version.entry;
+  }
+
+  function latestVersion() {
+    for (var i = 0; i < manifest.versions.length; i++) {
+      if (manifest.versions[i].id === manifest.latest) return manifest.versions[i];
+    }
+    return manifest.versions[0];
   }
 
   function selectedVersion() {
@@ -42,6 +71,10 @@
       if (manifest.versions[i].id === selectedId) return manifest.versions[i];
     }
     return manifest.versions[0];
+  }
+
+  function setStatus(text) {
+    els.status.textContent = text;
   }
 
   function loadScript(src) {
@@ -54,23 +87,42 @@
     });
   }
 
+  function spec(label, value) {
+    return '<div class="spec"><span>' + escapeHtml(label) + '</span><b>' + escapeHtml(value) + '</b></div>';
+  }
+
+  /* ---------------------------------------------------------- список */
+
   function renderList() {
+    var latest = latestVersion();
     els.list.innerHTML = '';
+
     manifest.versions.forEach(function (version) {
+      var channel = channelOf(version);
+      var isLatest = version.id === latest.id;
+      var isActive = version.id === selectedId;
+
       var item = document.createElement('li');
       var button = document.createElement('button');
       button.type = 'button';
-      button.className = 'version-item' + (version.id === selectedId ? ' is-active' : '');
-      button.style.setProperty('--accent', version.accent || '#6aaa44');
+      button.className = 'release-item' +
+        (isActive ? ' is-active' : '') +
+        (isLatest ? ' has-mark' : '');
+      button.style.setProperty('--accent', channel.accent);
       button.setAttribute('data-id', version.id);
       button.setAttribute('role', 'option');
-      button.setAttribute('aria-selected', version.id === selectedId ? 'true' : 'false');
+      button.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      button.setAttribute('title', versionLabel(version) + ' — ' + version.title);
       button.innerHTML =
-        '<span class="version-main">' +
-        '  <span class="version-name">' + escapeHtml(version.name) + '</span>' +
-        '  <span class="version-label">' + escapeHtml(version.label) + ' · ' + escapeHtml(version.tagline) + '</span>' +
+        '<span class="release-item-top">' +
+        '  <span class="release-version">' + escapeHtml(versionLabel(version)) + '</span>' +
+        '  <span class="release-date">' + escapeHtml(formatDate(version.date)) + '</span>' +
         '</span>' +
-        '<span class="version-status">' + escapeHtml(version.status) + '</span>';
+        '<span class="release-item-bottom">' +
+        '  <span class="channel channel--' + escapeHtml(version.channel) + '">' + escapeHtml(channel.label) + '</span>' +
+        '  <span class="release-title-text">' + escapeHtml(version.title) + '</span>' +
+        '</span>' +
+        (isLatest ? '<span class="latest-mark">последняя</span>' : '');
 
       button.addEventListener('click', function () {
         select(version.id);
@@ -85,6 +137,8 @@
     });
   }
 
+  /* ---------------------------------------------------------- карточка */
+
   function controlsMarkup(version) {
     var rows = [
       ['WASD', 'движение'],
@@ -94,61 +148,120 @@
       ['ПКМ', version.canPlace ? 'поставить блок' : 'недоступно в этой версии']
     ];
     if (version.canFly) rows.push(['F', 'режим полёта'], ['Ctrl', 'вниз (в полёте)']);
-    rows.push(['F3', 'отладка'], ['ESC', 'пауза']);
+    if (version.debug) rows.push(['F3', 'отладка']);
+    if (version.sounds) rows.push(['M', 'звук']);
+    rows.push(['ESC', 'пауза']);
 
     return rows.map(function (row) {
       return '<b>' + escapeHtml(row[0]) + '</b><span>' + escapeHtml(row[1]) + '</span>';
     }).join('');
   }
 
+  function changelogMarkup(version) {
+    var items = version.changelog || [];
+    if (!items.length) {
+      return '<li>Изменения не указаны</li>';
+    }
+    return items.map(function (item) {
+      return '<li>' + escapeHtml(item) + '</li>';
+    }).join('');
+  }
+
   function renderDetails() {
     var version = selectedVersion();
+    var latest = latestVersion();
+    var channel = channelOf(version);
+    var isLatest = version.id === latest.id;
     var browserLabel = api ? 'Открыть в браузере' : 'Открыть в новой вкладке';
 
-    var chips = (version.features || []).map(function (feature) {
-      return '<span class="chip">' + escapeHtml(feature) + '</span>';
-    }).join('');
+    var noticeMarkup = isLatest ? '' :
+      '<div class="notice" data-role="update-notice">' +
+      '  <div>' +
+      '    <strong>Это не последняя версия</strong>' +
+      '    <span>Актуальная сборка — ' + escapeHtml(versionLabel(latest)) + ' от ' + escapeHtml(formatDate(latest.date)) +
+      ' · ' + escapeHtml(latest.title) + '</span>' +
+      '  </div>' +
+      '  <button type="button" class="secondary-btn" data-role="latest">К последней</button>' +
+      '</div>';
 
     els.content.innerHTML =
-      '<div class="preview">' +
-      '  <span class="preview-tag">' + escapeHtml(version.label) + '</span>' +
-      '  <div class="preview-horizon"></div>' +
-      '</div>' +
-      '<div class="title-row">' +
-      '  <h2>' + escapeHtml(version.name) + '</h2>' +
-      '  <span class="title-version">' + escapeHtml(version.label) + '</span>' +
-      '  <span class="title-tag">' + escapeHtml(version.tagline) + '</span>' +
-      '</div>' +
-      '<p class="description">' + escapeHtml(version.description) + '</p>' +
-      '<div class="chips">' + chips + '</div>' +
-      '<div class="actions">' +
-      '  <button type="button" class="play-btn" data-role="play">▶ Играть</button>' +
-      '  <button type="button" class="secondary-btn" data-role="browser">' + browserLabel + '</button>' +
-      '</div>' +
-      '<div class="info-grid">' +
-      '  <div class="info-card">' +
-      '    <h3>Правило постройки</h3>' +
-      '    <div class="rules">' +
-      '      <div class="rule-line"><span class="rule-swatch" style="background:#6aaa44"></span>на уровне травы → Трава</div>' +
-      '      <div class="rule-line"><span class="rule-swatch" style="background:#808086"></span>любой другой уровень → Камень</div>' +
+      '<article class="release">' +
+      '  <div class="release-head">' +
+      '    <div class="release-head-main">' +
+      '      <span class="release-kicker">Версия</span>' +
+      '      <h2 class="release-number">' + escapeHtml(versionLabel(version)) + '</h2>' +
+      '      <div class="release-meta">' +
+      '        <span class="channel channel--' + escapeHtml(version.channel) + '">' + escapeHtml(channel.label) + '</span>' +
+      '        <span>' + escapeHtml(formatDate(version.date)) + '</span>' +
+      '        <span class="dot">·</span>' +
+      '        <span>' + (version.changelog ? version.changelog.length : 0) + ' пунктов изменений</span>' +
+      '      </div>' +
+      '    </div>' +
+      '    <div class="release-flag ' + (isLatest ? '' : 'is-old') + '">' +
+      (isLatest ? 'последняя версия' : 'не последняя') +
       '    </div>' +
       '  </div>' +
-      '  <div class="info-card">' +
-      '    <h3>Управление</h3>' +
-      '    <div class="keys-table">' + controlsMarkup(version) + '</div>' +
+      noticeMarkup +
+      '  <h3 class="release-title">' + escapeHtml(version.title) + '</h3>' +
+      '  <p class="release-summary">' + escapeHtml(version.summary) + '</p>' +
+      '  <div class="actions">' +
+      '    <button type="button" class="play-btn" data-role="play">▶ Запустить ' + escapeHtml(versionLabel(version)) + '</button>' +
+      '    <button type="button" class="secondary-btn" data-role="browser">' + browserLabel + '</button>' +
       '  </div>' +
-      '  <div class="info-card">' +
-      '    <h3>Файл версии</h3>' +
-      '    <p><code>' + escapeHtml(version.entry) + '</code><br>' +
-      '    Открывается напрямую в браузере — локальный сервер не нужен.</p>' +
+      '  <section class="panel">' +
+      '    <h4>Что нового в ' + escapeHtml(versionLabel(version)) + '</h4>' +
+      '    <ul class="changelog">' + changelogMarkup(version) + '</ul>' +
+      '  </section>' +
+      '  <section class="panel">' +
+      '    <h4>Параметры сборки</h4>' +
+      '    <div class="specs">' +
+      spec('Мир', version.worldSize + ' × ' + version.worldSize) +
+      spec('Высота стройки', version.buildHeight) +
+      spec('Дальность', version.reach) +
+      spec('Полёт', version.canFly ? 'да' : 'нет') +
+      spec('Сохранения', version.saves ? 'да' : 'нет') +
+      spec('Звуки', version.sounds ? 'да' : 'нет') +
+      '    </div>' +
+      '  </section>' +
+      '  <div class="columns">' +
+      '    <section class="panel">' +
+      '      <h4>Управление</h4>' +
+      '      <div class="keys">' + controlsMarkup(version) + '</div>' +
+      '    </section>' +
+      '    <section class="panel">' +
+      '      <h4>Правило блоков</h4>' +
+      '      <div class="rules">' +
+      '        <div class="rule-line"><span class="rule-swatch" style="background:#6aaa44"></span>на уровне травы → Трава</div>' +
+      '        <div class="rule-line"><span class="rule-swatch" style="background:#808086"></span>любой другой уровень → Камень</div>' +
+      '      </div>' +
+      '    </section>' +
       '  </div>' +
-      '</div>';
+      '  <p class="file-note">Файл версии: <code>' + escapeHtml(version.entry) + '</code> — открывается напрямую в браузере.</p>' +
+      '</article>';
 
     var playButton = els.content.querySelector('[data-role="play"]');
     var browserButton = els.content.querySelector('[data-role="browser"]');
     playButton.addEventListener('click', function () { launch(version); });
     browserButton.addEventListener('click', function () { openInBrowser(version); });
+
+    var latestButton = els.content.querySelector('[data-role="latest"]');
+    if (latestButton) {
+      latestButton.addEventListener('click', function () {
+        select(latest.id);
+      });
+    }
   }
+
+  function renderHeader() {
+    var latest = latestVersion();
+    els.latestChip.textContent = 'последняя версия — ' + versionLabel(latest) + ' · ' + formatDate(latest.date);
+    var oldest = manifest.versions[manifest.versions.length - 1];
+    els.versionCount.textContent = manifest.versions.length + ' ' +
+      (manifest.versions.length % 10 === 1 && manifest.versions.length % 100 !== 11 ? 'версия' : 'версий') +
+      ' · ' + formatDate(oldest.date) + ' — ' + formatDate(latest.date);
+  }
+
+  /* ---------------------------------------------------------- действия */
 
   function select(id) {
     if (id === selectedId) return;
@@ -156,8 +269,8 @@
     renderList();
     renderDetails();
     var version = selectedVersion();
-    setStatus('Выбрана версия ' + version.label + ' — «' + version.name + '»');
-    var active = els.list.querySelector('.version-item.is-active');
+    setStatus('Выбрана ' + versionLabel(version) + ' от ' + formatDate(version.date) + ' — «' + version.title + '»');
+    var active = els.list.querySelector('.release-item.is-active');
     if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
   }
 
@@ -172,10 +285,10 @@
   }
 
   function launch(version) {
-    setStatus('Запускаем ' + version.label + ' — ' + version.name + '…');
+    setStatus('Запускаем ' + versionLabel(version) + '…');
     if (api) {
       api.launch(version.id).then(function () {
-        setStatus('Игра ' + version.label + ' запущена в отдельном окне');
+        setStatus(versionLabel(version) + ' запущена в отдельном окне');
       }).catch(function (error) {
         setStatus('Ошибка запуска: ' + (error && error.message ? error.message : error));
       });
@@ -200,6 +313,8 @@
         event.preventDefault();
         moveSelection(event.code === 'ArrowDown' ? 1 : -1);
       } else if (event.code === 'Enter') {
+        // Enter на кнопке уже обрабатывается самой кнопкой — не запускаем дважды.
+        if (event.target && event.target.tagName === 'BUTTON') return;
         event.preventDefault();
         launch(selectedVersion());
       }
@@ -208,11 +323,14 @@
 
   function showError(error) {
     els.content.innerHTML =
-      '<div class="title-row"><h2>Не удалось загрузить версии</h2></div>' +
-      '<p class="description">' + escapeHtml(error && error.message ? error.message : String(error)) + '</p>' +
-      '<div class="info-card"><h3>Что проверить</h3><p>' +
-      'Файл <code>versions/manifest.js</code> должен лежать рядом с папками версий. ' +
-      'Если лаунчер открыт из другой папки, вернитесь в корень проекта.</p></div>';
+      '<div class="release-head"><div class="release-head-main">' +
+      '<span class="release-kicker">Ошибка</span>' +
+      '<h2 class="release-number">Нет версий</h2>' +
+      '</div></div>' +
+      '<p class="release-summary">' + escapeHtml(error && error.message ? error.message : String(error)) + '</p>' +
+      '<section class="panel"><h4>Что проверить</h4>' +
+      '<p class="release-summary">Файл <code>versions/manifest.js</code> должен лежать рядом с папками версий. ' +
+      'Если лаунчер открыт из другой папки, вернитесь в корень проекта.</p></section>';
     setStatus('Ошибка загрузки списка версий');
   }
 
@@ -235,7 +353,8 @@
       init = loadScript('../../versions/manifest.js').then(function () {
         manifest = window.CrAIftMineVersions;
         els.envBadge.textContent = 'Браузер';
-        els.envInfo.textContent = 'без установки · ' + (location.protocol === 'file:' ? 'file://' : location.protocol + '//');
+        els.envInfo.textContent = 'без установки · ' +
+          (location.protocol === 'file:' ? 'file://' : location.protocol + '//');
       });
     }
 
@@ -245,10 +364,11 @@
       }
       var exists = manifest.versions.some(function (version) { return version.id === manifest.latest; });
       selectedId = exists ? manifest.latest : manifest.versions[0].id;
+      renderHeader();
       renderList();
       renderDetails();
       var version = selectedVersion();
-      setStatus('Готово к запуску · ' + version.label + ' ' + version.name);
+      setStatus('Готова к запуску ' + versionLabel(version) + ' — ' + version.title);
       bindKeyboard();
     }).catch(showError);
   }

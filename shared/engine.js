@@ -23,7 +23,11 @@
     canPlace: true,
     canBreak: true,
     canFly: false,
+    highlight: true,
+    rulePanel: true,
+    debugPanel: true,
     saveSlot: null,
+    autosave: true,
     sounds: true,
     reach: 6,
     chunkSize: 16,
@@ -341,12 +345,15 @@
 
     /* ------------------------------------------------------ подсветка цели */
 
-    var highlight = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002)),
-      new THREE.LineBasicMaterial({ color: 0x101010, transparent: true, opacity: 0.55 })
-    );
-    highlight.visible = false;
-    scene.add(highlight);
+    var highlight = null;
+    if (config.highlight) {
+      highlight = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002)),
+        new THREE.LineBasicMaterial({ color: 0x101010, transparent: true, opacity: 0.55 })
+      );
+      highlight.visible = false;
+      scene.add(highlight);
+    }
 
     var lookDir = new THREE.Vector3();
 
@@ -438,14 +445,20 @@
     if (config.canBreak) hintParts.push('ЛКМ — сломать');
     if (config.canPlace) hintParts.push('ПКМ — поставить');
     if (config.canFly) hintParts.push('F — полёт');
-    hintParts.push('F3 — отладка', 'ESC — пауза');
+    if (config.debugPanel) hintParts.push('F3 — отладка');
+    hintParts.push('ESC — пауза');
     controls.textContent = hintParts.join(' · ');
 
-    var rulePanel = createEl('div', 'mc-rule', hud);
-    textEl('span', 'mc-rule-label', rulePanel, 'Поставится');
-    var ruleBlock = createEl('span', 'mc-rule-block', rulePanel);
-    var ruleSwatch = createEl('i', 'mc-swatch', ruleBlock);
-    var ruleName = textEl('span', 'mc-rule-name', ruleBlock, '—');
+    var rulePanel = null;
+    var ruleSwatch = null;
+    var ruleName = null;
+    if (config.rulePanel) {
+      rulePanel = createEl('div', 'mc-rule', hud);
+      textEl('span', 'mc-rule-label', rulePanel, 'Поставится');
+      var ruleBlock = createEl('span', 'mc-rule-block', rulePanel);
+      ruleSwatch = createEl('i', 'mc-swatch', ruleBlock);
+      ruleName = textEl('span', 'mc-rule-name', ruleBlock, '—');
+    }
 
     var debugEl = createEl('pre', 'mc-debug is-hidden', hud);
 
@@ -470,7 +483,9 @@
         ['ПКМ', config.canPlace ? 'поставить блок' : 'недоступно']
       ];
       if (config.canFly) rows.push(['F', 'режим полёта'], ['Ctrl', 'вниз (в полёте)']);
-      rows.push(['F3', 'отладка'], ['M', 'звук'], ['ESC', 'пауза']);
+      if (config.debugPanel) rows.push(['F3', 'отладка']);
+      if (config.sounds) rows.push(['M', 'звук']);
+      rows.push(['ESC', 'пауза']);
       return rows;
     }
 
@@ -661,7 +676,7 @@
         keys.clear();
         if (started) {
           setOverlays(true);
-          if (config.saveSlot) saveWorld(true);
+          if (config.saveSlot && config.autosave) saveWorld(true);
         }
       }
     });
@@ -677,10 +692,11 @@
         mouseRight = false;
         keys.clear();
         setOverlays(true);
-        if (config.saveSlot) saveWorld(true);
+        if (config.saveSlot && config.autosave) saveWorld(true);
         return;
       }
       if (event.code === 'F3') {
+        if (!config.debugPanel) return;
         event.preventDefault();
         debugVisible = !debugVisible;
         debugEl.classList.toggle('is-hidden', !debugVisible);
@@ -972,13 +988,19 @@
     var ruleKey = '';
 
     function updateHighlight() {
+      if (!config.highlight && !config.rulePanel) return;
       var hit = currentTarget();
-      if (hit) {
-        highlight.visible = true;
-        highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
-      } else {
-        highlight.visible = false;
+
+      if (highlight) {
+        if (hit) {
+          highlight.visible = true;
+          highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+        } else {
+          highlight.visible = false;
+        }
       }
+
+      if (!config.rulePanel || !ruleName) return;
 
       var placeType = null;
       if (hit) {

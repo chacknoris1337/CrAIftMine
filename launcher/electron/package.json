@@ -1,7 +1,7 @@
 {
   "name": "craiftmine-launcher",
   "productName": "CrAIftMine Launcher",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Простой Windows-лаунчер CrAIftMine: запускает разные версии игры",
   "main": "main.js",
   "author": "CrAIftMine",

@@ -331,17 +331,92 @@ function fileExists(file) {
   return fs.existsSync(path.join(ROOT, file));
 }
 
-test('в манифесте есть версии и все файлы на месте', () => {
+test('все версии из манифеста лежат на диске', () => {
   assert.ok(Array.isArray(manifest.versions));
-  assert.ok(manifest.versions.length >= 3);
+  assert.ok(manifest.versions.length >= 5, 'в истории должно быть несколько версий');
   for (const version of manifest.versions) {
     assert.equal(typeof version.id, 'string');
     assert.equal(typeof version.entry, 'string');
+    assert.equal(version.id, version.version, 'id и version должны совпадать');
     assert.ok(fileExists(version.entry), 'нет файла версии: ' + version.entry);
     const dir = path.dirname(version.entry);
     assert.ok(fileExists(path.join(dir, 'config.js')), 'нет config.js в ' + dir);
     assert.ok(version.entry.startsWith('versions/' + version.id + '/'), 'entry не совпадает с id: ' + version.id);
   }
+});
+
+test('история версий: даты, каналы, changelog, latest', () => {
+  const ids = manifest.versions.map((version) => version.id);
+  assert.equal(new Set(ids).size, ids.length, 'версии повторяются');
+
+  const channels = ['stable', 'beta', 'prototype', 'archive'];
+  for (const version of manifest.versions) {
+    assert.match(version.date, /^\d{4}-\d{2}-\d{2}$/, 'дата не в формате ISO: ' + version.date);
+    assert.ok(channels.includes(version.channel), 'неизвестный канал: ' + version.channel);
+    assert.ok(version.title && version.title.length > 3, 'нет заголовка релиза');
+    assert.ok(version.summary && version.summary.length > 20, 'нет описания релиза');
+    assert.ok(Array.isArray(version.changelog) && version.changelog.length >= 3, 'мало пунктов changelog');
+    for (const item of version.changelog) {
+      assert.equal(typeof item, 'string');
+      assert.ok(item.length > 5, 'слишком короткий пункт changelog: ' + item);
+    }
+    assert.ok(Number.isInteger(version.worldSize) && version.worldSize >= 16, 'нет размера мира');
+    assert.ok(Number.isInteger(version.buildHeight) && version.buildHeight > 0, 'нет лимита высоты');
+    assert.ok(Number.isInteger(version.reach) && version.reach > 0, 'нет дальности');
+    for (const flag of ['canPlace', 'canFly', 'saves', 'sounds', 'debug', 'highlight', 'rulePanel']) {
+      assert.equal(typeof version[flag], 'boolean', 'флаг ' + flag + ' должен быть boolean');
+    }
+  }
+
+  assert.ok(ids.includes(manifest.latest), 'latest указывает на несуществующую версию');
+
+  // новые версии идут первыми, даты не возрастают
+  for (let i = 1; i < manifest.versions.length; i++) {
+    assert.ok(
+      manifest.versions[i - 1].date >= manifest.versions[i].date,
+      'даты версий должны идти по убыванию: ' + manifest.versions[i - 1].id + ' / ' + manifest.versions[i].id
+    );
+  }
+  assert.equal(manifest.versions[0].id, manifest.latest, 'первая в списке версия должна быть последней');
+});
+
+test('config.js каждой версии совпадает с манифестом', () => {
+  for (const version of manifest.versions) {
+    const dir = path.dirname(version.entry);
+    const config = readFile(path.join(dir, 'config.js'));
+    assert.ok(config.indexOf('CrAIftMine.start') !== -1, 'config.js без start: ' + dir);
+    assert.ok(config.indexOf("id: '" + version.id + "'") !== -1, 'id в config.js не совпадает: ' + dir);
+
+    function grab(key) {
+      const match = new RegExp(key + ":\\s*('([^']*)'|true|false|\\d+|null)").exec(config);
+      return match ? match[1] : undefined;
+    }
+
+    assert.equal(grab('worldSize'), String(version.worldSize), 'worldSize не совпадает: ' + version.id);
+    assert.equal(grab('buildHeight'), String(version.buildHeight), 'buildHeight не совпадает: ' + version.id);
+    assert.equal(grab('reach'), String(version.reach), 'reach не совпадает: ' + version.id);
+    assert.equal(grab('canPlace'), String(version.canPlace), 'canPlace не совпадает: ' + version.id);
+    assert.equal(grab('canFly'), String(version.canFly), 'canFly не совпадает: ' + version.id);
+    assert.equal(grab('sounds'), String(version.sounds), 'sounds не совпадает: ' + version.id);
+    assert.equal(grab('debugPanel'), String(version.debug), 'debugPanel не совпадает: ' + version.id);
+    assert.equal(grab('highlight'), String(version.highlight), 'highlight не совпадает: ' + version.id);
+    assert.equal(grab('rulePanel'), String(version.rulePanel), 'rulePanel не совпадает: ' + version.id);
+    assert.equal(grab('saveSlot') !== 'null', version.saves, 'сохранения не совпадают: ' + version.id);
+  }
+});
+
+test('PowerShell-лаунчер сможет разобрать манифест', () => {
+  const text = readFile('versions/manifest.js');
+  const pattern = /id:\s*'([^']+)'[\s\S]*?version:\s*'([^']+)'[\s\S]*?date:\s*'([^']+)'[\s\S]*?channel:\s*'([^']+)'[\s\S]*?title:\s*'([^']+)'[\s\S]*?entry:\s*'([^']+)'/g;
+  const found = [];
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    found.push({ id: match[1], version: match[2], date: match[3], channel: match[4], title: match[5], entry: match[6] });
+  }
+  assert.equal(found.length, manifest.versions.length, 'PowerShell-регулярка находит не все версии');
+  assert.deepEqual(found.map((item) => item.id), manifest.versions.map((version) => version.id));
+  const latestMatch = /latest:\s*'([^']+)'/.exec(text);
+  assert.ok(latestMatch && latestMatch[1] === manifest.latest, 'PowerShell не сможет найти latest');
 });
 
 test('все версии ссылаются на существующие ресурсы', () => {
@@ -358,15 +433,6 @@ test('все версии ссылаются на существующие ре�
       assert.ok(fileExists(resolved), 'в ' + version.entry + ' нет файла ' + ref);
     }
     assert.ok(refs.some((ref) => ref.indexOf('engine.js') !== -1), 'нет движка в ' + version.entry);
-  }
-});
-
-test('config.js каждой версии вызывает CrAIftMine.start', () => {
-  for (const version of manifest.versions) {
-    const dir = path.dirname(version.entry);
-    const config = readFile(path.join(dir, 'config.js'));
-    assert.ok(config.indexOf('CrAIftMine.start') !== -1, 'config.js без start: ' + dir);
-    assert.ok(config.indexOf("id: '" + version.id + "'") !== -1, 'id в config.js не совпадает: ' + dir);
   }
 });
 

@@ -1,9 +1,12 @@
 'use strict';
 
 /*
- * Проверка интерфейса лаунчера в двух режимах:
- *   1) браузер — список версий берётся из versions/manifest.js;
+ * Проверка интерфейса лаунчера версий в двух режимах:
+ *   1) браузер — история версий берётся из versions/manifest.js;
  *   2) Electron — тот же интерфейс ходит через window.launcherAPI (IPC).
+ *
+ * Проверяем именно «версии и обновления»: номер, дату, канал, changelog,
+ * предупреждение о том, что выбрана не последняя сборка, и кнопку запуска.
  *
  * Запуск: node tests/launcher-ui.js
  */
@@ -35,7 +38,7 @@ function wait(ms) {
 }
 
 async function waitFor(check, timeoutMs) {
-  const deadline = Date.now() + (timeoutMs || 3000);
+  const deadline = Date.now() + (timeoutMs || 4000);
   while (Date.now() < deadline) {
     if (check()) return true;
     await wait(20);
@@ -69,56 +72,113 @@ function openLauncher(options) {
   });
 }
 
-function detailsTitle(document) {
-  const heading = document.querySelector('.title-row h2');
-  return heading ? heading.textContent.trim() : null;
-}
+const latest = manifest.versions.find((version) => version.id === manifest.latest);
+const versionNumber = (dom) => {
+  const node = dom.window.document.querySelector('.release-number');
+  return node ? node.textContent.trim() : null;
+};
+const activeId = (dom) => {
+  const node = dom.window.document.querySelector('.release-item.is-active');
+  return node ? node.getAttribute('data-id') : null;
+};
 
 (async () => {
-  console.log('Лаунчер в режиме браузера');
+  console.log('Лаунчер версий в режиме браузера');
 
   const browserDom = await openLauncher();
   const browserWindow = browserDom.window;
   const browserDocument = browserWindow.document;
 
-  const listLoaded = await waitFor(() => browserDocument.querySelectorAll('.version-item').length === 3, 4000);
+  const listLoaded = await waitFor(
+    () => browserDocument.querySelectorAll('.release-item').length === manifest.versions.length
+  );
+
   await test('список версий подгружается из versions/manifest.js', () => {
     assert.ok(listLoaded, 'версии не появились');
-    assert.equal(browserDocument.querySelectorAll('.version-item').length, manifest.versions.length);
+    assert.equal(browserDocument.querySelectorAll('.release-item').length, manifest.versions.length);
     assert.equal(browserDocument.getElementById('env-badge').textContent.trim(), 'Браузер');
+    assert.ok(
+      browserDocument.getElementById('latest-chip').textContent.indexOf('v' + manifest.latest) !== -1,
+      'в шапке нет последней версии'
+    );
+    assert.ok(/версий|версия/.test(browserDocument.getElementById('version-count').textContent));
   });
 
-  await test('по умолчанию выбрана последняя версия', () => {
-    assert.equal(detailsTitle(browserDocument), 'Строитель');
-    const active = browserDocument.querySelector('.version-item.is-active');
-    assert.ok(active, 'нет активной версии');
-    assert.equal(active.getAttribute('data-id'), manifest.latest);
+  await test('в списке видны номер версии и дата в формате ДД.ММ.ГГГГ', () => {
+    const dates = [...browserDocument.querySelectorAll('.release-date')].map((node) => node.textContent.trim());
+    assert.equal(dates.length, manifest.versions.length);
+    for (const date of dates) {
+      assert.match(date, /^\d{2}\.\d{2}\.\d{4}$/, 'дата не отформатирована: ' + date);
+    }
+    const versions = [...browserDocument.querySelectorAll('.release-version')].map((node) => node.textContent.trim());
+    assert.deepEqual(versions, manifest.versions.map((version) => 'v' + version.version));
   });
 
-  await test('переключение версии обновляет карточку', () => {
-    const classic = browserDocument.querySelector('.version-item[data-id="1.0.0"]');
-    classic.dispatchEvent(new browserWindow.MouseEvent('click', { bubbles: true }));
-    assert.equal(detailsTitle(browserDocument), 'Классика');
-    const active = browserDocument.querySelector('.version-item.is-active');
-    assert.equal(active.getAttribute('data-id'), '1.0.0');
-    const fileCard = [...browserDocument.querySelectorAll('.info-card code')]
-      .map((node) => node.textContent)
-      .join(' ');
-    assert.ok(fileCard.indexOf('versions/1.0.0/index.html') !== -1, 'нет пути к файлу версии');
+  await test('по умолчанию открыта последняя версия', () => {
+    assert.equal(versionNumber(browserDom), 'v' + latest.version);
+    assert.equal(activeId(browserDom), manifest.latest);
+    assert.ok(browserDocument.querySelector('.latest-mark'), 'нет отметки «последняя»');
+    assert.ok(
+      browserDocument.querySelector('.play-btn').textContent.indexOf('v' + latest.version) !== -1,
+      'в кнопке запуска нет версии'
+    );
   });
 
-  await test('стрелки выбирают версии, Enter не ломает интерфейс', () => {
+  await test('карточка показывает changelog и параметры сборки', () => {
+    const items = [...browserDocument.querySelectorAll('.changelog li')].map((node) => node.textContent.trim());
+    assert.deepEqual(items, latest.changelog);
+    const specs = browserDocument.querySelector('.specs').textContent;
+    assert.ok(specs.indexOf(latest.worldSize + ' × ' + latest.worldSize) !== -1, 'нет размера мира');
+    assert.ok(specs.indexOf(String(latest.buildHeight)) !== -1, 'нет лимита высоты');
+    assert.ok(specs.indexOf(String(latest.reach)) !== -1, 'нет дальности');
+    const contentText = browserDocument.getElementById('content').textContent;
+    assert.ok(/Что нового в v/.test(contentText), 'нет блока «Что нового»');
+  });
+
+  await test('выбор старой версии показывает её изменения и предупреждение', () => {
+    const old = browserDocument.querySelector('.release-item[data-id="1.0.0"]');
+    old.dispatchEvent(new browserWindow.MouseEvent('click', { bubbles: true }));
+
+    assert.equal(versionNumber(browserDom), 'v1.0.0');
+    assert.equal(activeId(browserDom), '1.0.0');
+
+    const notice = browserDocument.querySelector('.notice');
+    assert.ok(notice, 'нет предупреждения об обновлении');
+    assert.ok(notice.textContent.indexOf('не последняя') !== -1 || notice.textContent.indexOf('не последняя версия') !== -1);
+    assert.ok(notice.textContent.indexOf('v' + manifest.latest) !== -1, 'в предупреждении нет актуальной версии');
+
+    const flag = browserDocument.querySelector('.release-flag');
+    assert.ok(flag.classList.contains('is-old'));
+    assert.ok(flag.textContent.indexOf('не последняя') !== -1);
+
+    const changelog = browserDocument.querySelector('.changelog').textContent;
+    assert.ok(changelog.indexOf('Автосохранение') !== -1, 'в changelog 1.0.0 нет сохранений');
+  });
+
+  await test('кнопка «К последней» возвращает на актуальную версию', () => {
+    const button = browserDocument.querySelector('[data-role="latest"]');
+    assert.ok(button, 'нет кнопки перехода к последней версии');
+    button.dispatchEvent(new browserWindow.MouseEvent('click', { bubbles: true }));
+    assert.equal(versionNumber(browserDom), 'v' + latest.version);
+    assert.equal(activeId(browserDom), manifest.latest);
+    assert.equal(browserDocument.querySelector('.notice'), null);
+  });
+
+  await test('стрелки выбирают версии по истории', () => {
     browserDocument.dispatchEvent(new browserWindow.KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true }));
-    assert.equal(detailsTitle(browserDocument), 'Прототип');
+    assert.equal(versionNumber(browserDom), 'v1.1.0');
+    browserDocument.dispatchEvent(new browserWindow.KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true }));
+    assert.equal(versionNumber(browserDom), 'v1.0.0');
     browserDocument.dispatchEvent(new browserWindow.KeyboardEvent('keydown', { code: 'ArrowUp', bubbles: true }));
-    assert.equal(detailsTitle(browserDocument), 'Классика');
+    assert.equal(versionNumber(browserDom), 'v1.1.0');
   });
 
-  await test('в карточке есть правило постройки и управление', () => {
+  await test('в карточке есть управление и правило блоков', () => {
     const text = browserDocument.getElementById('content').textContent;
-    assert.ok(text.indexOf('на уровне травы') !== -1, 'нет правила про уровень травы');
-    assert.ok(text.indexOf('ПКМ') !== -1, 'нет управления');
-    assert.ok(browserDocument.querySelector('.play-btn'), 'нет кнопки «Играть»');
+    assert.ok(text.indexOf('Управление') !== -1);
+    assert.ok(text.indexOf('ПКМ') !== -1);
+    assert.ok(text.indexOf('на уровне травы') !== -1);
+    assert.ok(text.indexOf('Файл версии') !== -1);
   });
 
   await test('ошибок JavaScript в лаунчере нет', () => {
@@ -127,13 +187,14 @@ function detailsTitle(document) {
 
   browserWindow.close();
 
-  console.log('\nЛаунчер в режиме Electron (IPC-заглушка)');
+  console.log('\nЛаунчер версий в режиме Electron (IPC-заглушка)');
 
   const launched = [];
   const openedInBrowser = [];
+  let folderOpened = 0;
   const electronApi = {
     getVersions: async () => manifest,
-    getInfo: async () => ({ version: '1.1.0', electron: '33.2.0', chrome: '130', platform: 'win32' }),
+    getInfo: async () => ({ version: '1.2.0', electron: '33.2.0', chrome: '130', platform: 'win32' }),
     launch: async (id) => {
       launched.push(id);
       return { ok: true };
@@ -142,36 +203,56 @@ function detailsTitle(document) {
       openedInBrowser.push(id);
       return { ok: true };
     },
-    openVersionsFolder: async () => ({ ok: true })
+    openVersionsFolder: async () => {
+      folderOpened++;
+      return { ok: true };
+    }
   };
 
   const electronDom = await openLauncher({ electron: electronApi });
   const electronWindow = electronDom.window;
   const electronDocument = electronWindow.document;
 
-  const electronLoaded = await waitFor(() => electronDocument.querySelectorAll('.version-item').length === 3, 4000);
+  const electronLoaded = await waitFor(
+    () => electronDocument.querySelectorAll('.release-item').length === manifest.versions.length
+  );
 
   await test('интерфейс показывает окружение Windows/Electron', () => {
     assert.ok(electronLoaded, 'версии не появились через IPC');
     assert.ok(/Electron 33\.2\.0/.test(electronDocument.getElementById('env-badge').textContent));
     assert.equal(electronDocument.getElementById('open-folder').hidden, false);
+    assert.equal(versionNumber(electronDom), 'v' + latest.version);
   });
 
-  await test('кнопка «Играть» вызывает api.launch с нужным id', async () => {
-    electronDocument.querySelector('.version-item[data-id="1.0.0"]')
+  await test('кнопка «Запустить» передаёт выбранную версию в api.launch', async () => {
+    electronDocument.querySelector('.release-item[data-id="1.1.0"]')
       .dispatchEvent(new electronWindow.MouseEvent('click', { bubbles: true }));
     electronDocument.querySelector('.play-btn')
       .dispatchEvent(new electronWindow.MouseEvent('click', { bubbles: true }));
-    await wait(50);
-    assert.deepEqual(launched, ['1.0.0']);
+    await wait(60);
+    assert.deepEqual(launched, ['1.1.0']);
     assert.ok(/запущена/.test(electronDocument.getElementById('status').textContent));
   });
 
-  await test('кнопка «Открыть в браузере» вызывает api.openInBrowser', async () => {
-    const button = electronDocument.querySelector('[data-role="browser"]');
-    button.dispatchEvent(new electronWindow.MouseEvent('click', { bubbles: true }));
-    await wait(50);
-    assert.deepEqual(openedInBrowser, ['1.0.0']);
+  await test('Enter на кнопке запуска не дублирует запуск', async () => {
+    const play = electronDocument.querySelector('.play-btn');
+    play.dispatchEvent(new electronWindow.KeyboardEvent('keydown', { code: 'Enter', bubbles: true }));
+    await wait(40);
+    assert.deepEqual(launched, ['1.1.0']);
+  });
+
+  await test('кнопка «Открыть в браузере» передаёт ту же версию', async () => {
+    electronDocument.querySelector('[data-role="browser"]')
+      .dispatchEvent(new electronWindow.MouseEvent('click', { bubbles: true }));
+    await wait(60);
+    assert.deepEqual(openedInBrowser, ['1.1.0']);
+  });
+
+  await test('кнопка «Открыть папку версий» работает', async () => {
+    electronDocument.getElementById('open-folder')
+      .dispatchEvent(new electronWindow.MouseEvent('click', { bubbles: true }));
+    await wait(60);
+    assert.equal(folderOpened, 1);
   });
 
   await test('в режиме Electron нет ошибок JavaScript', () => {

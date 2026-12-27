@@ -142,15 +142,23 @@ async function checkVersion(version) {
   if (!booted) throw new Error('движок не запустился за 5 секунд');
 
   const game = window.craiftmine;
+  const label = 'v' + version.version;
   assert.equal(game.config.id, version.id, 'id версии в config.js не совпадает с манифестом');
   assert.equal(game.world.size, version.worldSize, 'размер мира не совпадает');
+  assert.equal(game.config.buildHeight, version.buildHeight, 'лимит высоты не совпадает');
+  assert.equal(game.config.reach, version.reach, 'дальность не совпадает');
   assert.ok(game.world.count() > 0, 'мир пуст');
   assert.ok(document.querySelector('canvas.mc-canvas'), 'нет игрового canvas');
   assert.ok(document.querySelector('.mc-overlay'), 'нет стартового оверлея');
-  assert.ok(document.title.indexOf(version.label) !== -1, 'в title нет версии: ' + document.title);
+  assert.ok(document.title.indexOf(label) !== -1, 'в title нет версии ' + label + ': ' + document.title);
   assert.equal(game.config.canPlace, version.canPlace, 'canPlace не совпадает с манифестом');
   assert.equal(game.config.canFly, version.canFly, 'canFly не совпадает с манифестом');
-  assert.equal(game.config.saveSlot !== null, version.id === '1.1.0', 'сохранения только в 1.1.0');
+  assert.equal(game.config.sounds, version.sounds, 'sounds не совпадает с манифестом');
+  assert.equal(game.config.debugPanel, version.debug, 'debugPanel не совпадает с манифестом');
+  assert.equal(game.config.saveSlot !== null, version.saves, 'сохранения не совпадают с манифестом');
+  assert.equal(game.config.highlight, version.highlight, 'highlight не совпадает с манифестом');
+  assert.equal(game.config.rulePanel, version.rulePanel, 'rulePanel не совпадает с манифестом');
+  assert.equal(!!document.querySelector('.mc-rule'), version.rulePanel, 'панель правила не совпадает с манифестом');
 
   await wait(120);
   assert.ok(game.renderer.renders > 0, 'рендерер не отрисовал ни одного кадра');
@@ -172,7 +180,7 @@ async function checkVersion(version) {
   console.log('Запуск реальных страниц версий');
 
   for (const version of manifest.versions) {
-    let name = version.label + ' ' + version.name;
+    let name = 'v' + version.version + ' — ' + version.title;
     try {
       await checkVersion(version);
       passed++;
@@ -184,10 +192,12 @@ async function checkVersion(version) {
     }
   }
 
-  test('манифест описывает все три версии', () => {
+  test('манифест описывает всю историю версий', () => {
+    assert.equal(manifest.versions.length, 6);
+    assert.equal(manifest.versions[0].id, manifest.latest);
     assert.deepEqual(
       manifest.versions.map((version) => version.id),
-      ['1.1.0', '1.0.0', '0.1.0']
+      ['1.2.0', '1.1.0', '1.0.0', '0.3.0', '0.2.0', '0.1.0']
     );
   });
 

@@ -1,19 +1,26 @@
 /*
- * CrAIftMine 1.0.0 — Классика
- * Версия игры — это набор настроек поверх общего движка (shared/engine.js).
+ * CrAIftMine v1.0.0 — Стабильный релиз и сохранения
+ * Каждая версия игры — это конфигурация общего движка (shared/engine.js).
+ * Что именно отличается от предыдущей версии — в versions/manifest.js.
  */
 CrAIftMine.start({
   id: '1.0.0',
   version: 'v1.0.0',
   name: 'CrAIftMine',
-  tagline: 'Классика',
-  features: ['ставить и ломать', 'правило травы', '64 × 64'],
+  tagline: 'стабильный релиз с сохранением',
+  features: ['сохранение мира', 'автосохранение', 'мир 64 × 64'],
   worldSize: 64,
+  grassLevel: 0,
   stoneDepth: 3,
   buildHeight: 32,
+  reach: 6,
   canPlace: true,
   canBreak: true,
   canFly: false,
-  saveSlot: null,
-  sounds: true
+  highlight: true,
+  rulePanel: true,
+  debugPanel: true,
+  sounds: true,
+  saveSlot: 'craiftmine-world-1.0.0',
+  autosave: true
 });

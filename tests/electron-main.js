@@ -82,7 +82,7 @@ function createElectronStub() {
     app: {
       isPackaged: false,
       getAppPath: () => path.join(ROOT, 'launcher', 'electron'),
-      getVersion: () => '1.1.0',
+      getVersion: () => '1.2.0',
       whenReady: () => Promise.resolve(),
       on() {},
       quit() {}
@@ -196,7 +196,7 @@ function createElectronStub() {
 
   await test('app:info отдаёт версию лаунчера и платформу', () => {
     const info = stub.state.handlers.get('app:info')();
-    assert.equal(info.version, '1.1.0');
+    assert.equal(info.version, '1.2.0');
     assert.equal(typeof info.platform, 'string');
     assert.ok('electron' in info && 'chrome' in info);
   });

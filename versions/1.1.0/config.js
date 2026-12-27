@@ -1,19 +1,26 @@
 /*
- * CrAIftMine 1.1.0 — Строитель
- * Версия игры — это набор настроек поверх общего движка (shared/engine.js).
+ * CrAIftMine v1.1.0 — Полёт
+ * Каждая версия игры — это конфигурация общего движка (shared/engine.js).
+ * Что именно отличается от предыдущей версии — в versions/manifest.js.
  */
 CrAIftMine.start({
   id: '1.1.0',
   version: 'v1.1.0',
   name: 'CrAIftMine',
-  tagline: 'Строитель',
-  features: ['полёт', 'сохранения', '96 × 96'],
-  worldSize: 96,
-  stoneDepth: 4,
-  buildHeight: 48,
+  tagline: 'полёт',
+  features: ['полёт (F)', 'сохранения', 'мир 64 × 64'],
+  worldSize: 64,
+  grassLevel: 0,
+  stoneDepth: 3,
+  buildHeight: 32,
+  reach: 6,
   canPlace: true,
   canBreak: true,
   canFly: true,
+  highlight: true,
+  rulePanel: true,
+  debugPanel: true,
+  sounds: true,
   saveSlot: 'craiftmine-world-1.1.0',
-  sounds: true
+  autosave: true
 });

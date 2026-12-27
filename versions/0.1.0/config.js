@@ -1,19 +1,26 @@
 /*
- * CrAIftMine 0.1.0 — Прототип
- * Версия игры — это набор настроек поверх общего движка (shared/engine.js).
+ * CrAIftMine v0.1.0 — Первый плоский мир
+ * Каждая версия игры — это конфигурация общего движка (shared/engine.js).
+ * Что именно отличается от предыдущей версии — в versions/manifest.js.
  */
 CrAIftMine.start({
   id: '0.1.0',
   version: 'v0.1.0',
   name: 'CrAIftMine',
-  tagline: 'Прототип',
-  features: ['только ломать', '32 × 32'],
+  tagline: 'первый плоский мир',
+  features: ['мир 32 × 32', 'только ломать'],
   worldSize: 32,
+  grassLevel: 0,
   stoneDepth: 2,
-  buildHeight: 24,
+  buildHeight: 16,
+  reach: 4,
   canPlace: false,
   canBreak: true,
   canFly: false,
+  highlight: false,
+  rulePanel: false,
+  debugPanel: false,
+  sounds: false,
   saveSlot: null,
-  sounds: true
+  autosave: false
 });

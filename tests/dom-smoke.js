@@ -370,7 +370,17 @@ test('в игре не было ошибок JavaScript', () => {
 
 console.log('\nВерсия-прототип (постройка отключена)');
 
-const proto = createHarness({ id: '0.1.0', version: 'v0.1.0', worldSize: 32, stoneDepth: 2, canPlace: false, canFly: false });
+const proto = createHarness({
+  id: '0.1.0',
+  version: 'v0.1.0',
+  worldSize: 32,
+  stoneDepth: 2,
+  canPlace: false,
+  canFly: false,
+  highlight: false,
+  rulePanel: false,
+  debugPanel: false
+});
 proto.frames(5);
 proto.click('[data-action="play"]');
 proto.frames(10);
@@ -399,6 +409,14 @@ test('в прототипе ломать всё ещё можно', () => {
   proto.frames(2);
   proto.mouseUp(0);
   assert.equal(proto.game.world.get(target.x, target.y, target.z), BLOCK.AIR);
+});
+
+test('в прототипе нет панели правила и отладки', () => {
+  assert.equal(proto.document.querySelector('.mc-rule'), null, 'панель правила не должна создаваться');
+  const debug = proto.document.querySelector('.mc-debug');
+  assert.ok(debug.classList.contains('is-hidden'));
+  proto.key('F3');
+  assert.ok(debug.classList.contains('is-hidden'), 'F3 не должен включать отладку в 0.1.0');
 });
 
 test('прототип работает без ошибок', () => {
