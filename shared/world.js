@@ -34,7 +34,9 @@
     COBBLESTONE: 4,
     PLANKS: 5,
     BRICKS: 6,
-    WOOL: 7
+    WOOL: 7,
+    LOG: 8,
+    LEAVES: 9
   };
 
   /*
@@ -51,13 +53,17 @@
     4: { id: 4, key: 'cobblestone', name: 'Булыжник', tiles: { top: 4, side: 4, bottom: 4 }, color: '#7d7d82', placeable: true },
     5: { id: 5, key: 'planks', name: 'Доски', tiles: { top: 5, side: 5, bottom: 5 }, color: '#b58a4f', placeable: true },
     6: { id: 6, key: 'bricks', name: 'Кирпичи', tiles: { top: 6, side: 6, bottom: 6 }, color: '#a5503c', placeable: true },
-    7: { id: 7, key: 'wool', name: 'Шерсть', tiles: { top: 7, side: 7, bottom: 7 }, color: '#ecebe4', placeable: true }
+    7: { id: 7, key: 'wool', name: 'Шерсть', tiles: { top: 7, side: 7, bottom: 7 }, color: '#ecebe4', placeable: true },
+    8: { id: 8, key: 'log', name: 'Дерево', tiles: { top: 9, side: 8, bottom: 9 }, color: '#7a5a33', placeable: false },
+    9: { id: 9, key: 'leaves', name: 'Листва', tiles: { top: 10, side: 10, bottom: 10 }, color: '#3f7a2e', placeable: false }
   };
 
   var AIR = BLOCK.AIR;
   var GRASS = BLOCK.GRASS;
   var STONE = BLOCK.STONE;
   var DIRT = BLOCK.DIRT;
+  var LOG = BLOCK.LOG;
+  var LEAVES = BLOCK.LEAVES;
 
   /* ------------------------------------------------------------- рельеф */
 
@@ -87,6 +93,35 @@
     return top + (bottom - top) * tz;
   }
 
+  function hash3(x, y, z, seed) {
+    var h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) +
+      Math.imul(z | 0, 2147483647) + Math.imul(seed | 0, 362437);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+
+  function valueNoise3(x, y, z, seed) {
+    var x0 = Math.floor(x);
+    var y0 = Math.floor(y);
+    var z0 = Math.floor(z);
+    var tx = smoothStep(x - x0);
+    var ty = smoothStep(y - y0);
+    var tz = smoothStep(z - z0);
+
+    function at(dx, dy, dz) {
+      return hash3(x0 + dx, y0 + dy, z0 + dz, seed);
+    }
+
+    var x00 = at(0, 0, 0) + (at(1, 0, 0) - at(0, 0, 0)) * tx;
+    var x10 = at(0, 1, 0) + (at(1, 1, 0) - at(0, 1, 0)) * tx;
+    var x01 = at(0, 0, 1) + (at(1, 0, 1) - at(0, 0, 1)) * tx;
+    var x11 = at(0, 1, 1) + (at(1, 1, 1) - at(0, 1, 1)) * tx;
+    var y0v = x00 + (x10 - x00) * ty;
+    var y1v = x01 + (x11 - x01) * ty;
+    return y0v + (y1v - y0v) * tz;
+  }
+
   function World(options) {
     var o = options || {};
     this.size = o.size || 64;
@@ -96,6 +131,8 @@
     this.hills = o.hills === undefined ? 0 : Math.max(0, o.hills | 0);
     this.dirtDepth = o.dirtDepth === undefined ? 0 : Math.max(0, o.dirtDepth | 0);
     this.seed = o.seed === undefined ? 1 : o.seed | 0;
+    this.trees = !!o.trees;
+    this.caves = o.caves === undefined ? 0 : Math.max(0, Math.min(100, o.caves | 0));
 
     this.minX = -Math.floor(this.size / 2);
     this.maxX = this.minX + this.size - 1;
@@ -149,14 +186,15 @@
     return y === surface ? GRASS : STONE;
   };
 
-  /** Каким был бы мир до любых действий игрока (нужно для сохранений и диффов). */
+  /**
+   * Каким был бы мир до любых действий игрока.
+   * Слепок строится один раз при генерации: так деревья и пещеры попадают
+   * в baseline, а сохранения остаются корректными.
+   */
   World.prototype.baselineAt = function (x, y, z) {
     if (!this.inBounds(x, y, z)) return AIR;
-    var surface = this.surfaceAt(x, z);
-    if (y > surface) return AIR;
-    if (y === surface) return GRASS;
-    if (y >= surface - this.dirtDepth) return DIRT;
-    return STONE;
+    var value = this.initial.get(x + ',' + y + ',' + z);
+    return value === undefined ? AIR : value;
   };
 
   World.prototype.get = function (x, y, z) {
@@ -183,6 +221,7 @@
 
   World.prototype.generate = function () {
     this.blocks.clear();
+
     for (var x = this.minX; x <= this.maxX; x++) {
       for (var z = this.minZ; z <= this.maxZ; z++) {
         var surface = this.surfaceAt(x, z);
@@ -195,7 +234,98 @@
         }
       }
     }
+
+    if (this.caves) this.carveCaves();
+    if (this.trees) this.plantTrees();
+
+    // слепок исходного мира — база для сохранений и диффов
+    this.initial = new Map(this.blocks);
     this.revision++;
+  };
+
+  /** Пещеры: вырезаем полости в камне по 3D-шуму, не трогая поверхность и дно. */
+  World.prototype.carveCaves = function () {
+    if (!this.caves) return 0;
+    // Полости — это «трубы» вокруг середины шума: узкие извилистые туннели.
+    var band = 0.012 + (this.caves / 100) * 0.03;
+    var carved = 0;
+
+    for (var x = this.minX; x <= this.maxX; x++) {
+      for (var z = this.minZ; z <= this.maxZ; z++) {
+        var surface = this.surfaceAt(x, z);
+        for (var y = this.minY + 1; y <= surface - 2; y++) {
+          var k = x + ',' + y + ',' + z;
+          if (this.blocks.get(k) !== STONE) continue;
+          var broad = valueNoise3(x / 14, y / 10, z / 14, this.seed + 101);
+          var fine = valueNoise3(x / 6, y / 4.5, z / 6, this.seed + 211);
+          var value = broad * 0.62 + fine * 0.38;
+          if (Math.abs(value - 0.5) < band) {
+            this.blocks.delete(k);
+            carved++;
+          }
+        }
+      }
+    }
+    return carved;
+  };
+
+  /** Деревья: детерминированные посадки на ровных лужайках. */
+  World.prototype.plantTrees = function (density) {
+    if (!this.trees) return 0;
+    var chance = density === undefined ? 0.02 : density;
+    var placed = [];
+
+    for (var x = this.minX + 2; x <= this.maxX - 2; x++) {
+      for (var z = this.minZ + 2; z <= this.maxZ - 2; z++) {
+        if (hash2(x, z, this.seed + 733) > chance) continue;
+
+        var tooClose = false;
+        for (var i = 0; i < placed.length && !tooClose; i++) {
+          if (Math.abs(placed[i].x - x) < 4 && Math.abs(placed[i].z - z) < 4) tooClose = true;
+        }
+        if (tooClose) continue;
+
+        var surface = this.surfaceAt(x, z);
+        if (this.blocks.get(x + ',' + surface + ',' + z) !== GRASS) continue;
+
+        var uneven = false;
+        for (var dx = -1; dx <= 1 && !uneven; dx++) {
+          for (var dz = -1; dz <= 1 && !uneven; dz++) {
+            if (Math.abs(this.surfaceAt(x + dx, z + dz) - surface) > 1) uneven = true;
+          }
+        }
+        if (uneven) continue;
+
+        var height = 4 + Math.floor(hash2(x, z, this.seed + 91) * 2);
+        var top = surface + height;
+        if (top + 1 > this.maxY) continue;
+
+        for (var ty = 1; ty <= height; ty++) {
+          this.blocks.set(x + ',' + (surface + ty) + ',' + z, LOG);
+        }
+
+        for (var ly = top - 2; ly <= top + 1; ly++) {
+          var radius = ly >= top ? 1 : 2;
+          for (var lx = -radius; lx <= radius; lx++) {
+            for (var lz = -radius; lz <= radius; lz++) {
+              if (Math.abs(lx) === radius && Math.abs(lz) === radius) {
+                if (radius === 1 || hash2(x + lx, z + lz, this.seed + 5) < 0.55) continue;
+              }
+              var px = x + lx;
+              var py = ly;
+              var pz = z + lz;
+              if (!this.inBounds(px, py, pz)) continue;
+              var key = px + ',' + py + ',' + pz;
+              if (this.blocks.has(key)) continue;
+              this.blocks.set(key, LEAVES);
+            }
+          }
+        }
+
+        placed.push({ x: x, z: z });
+      }
+    }
+    return placed.length;
   };
 
   World.prototype.count = function () {

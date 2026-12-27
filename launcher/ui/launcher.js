@@ -249,6 +249,7 @@
     ];
     if (version.canFly) rows.push(['F', 'режим полёта'], ['Ctrl', 'вниз (в полёте)']);
     if (version.hotbar) rows.push(['1–7', 'выбор блока'], ['Колесо', 'следующий блок']);
+    if (version.mobs) rows.push(['G', 'заспавнить Стива']);
     if (version.debug) rows.push(['F3', 'отладка']);
     if (version.sounds) rows.push(['M', 'звук']);
     rows.push(['ESC', 'пауза']);
@@ -324,6 +325,9 @@
       spec('Полёт', version.canFly ? 'да' : 'нет') +
       spec('Сохранения', version.saves ? 'да' : 'нет') +
       spec('Звуки', version.sounds ? 'да' : 'нет') +
+      spec('Природа', [version.trees ? 'деревья' : '', version.caves ? 'пещеры' : '']
+        .filter(Boolean).join(' · ') || 'нет') +
+      spec('Стивы', version.mobs ? 'ключ G' : 'нет') +
       '    </div>' +
       '  </section>' +
       '  <div class="columns">' +

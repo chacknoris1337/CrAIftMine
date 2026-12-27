@@ -466,6 +466,101 @@ test('в хотбарной версии нет ошибок JavaScript', () => 
   assert.deepEqual(craft.errors.map((error) => String(error && error.message ? error.message : error)), []);
 });
 
+/* ------------------------------------------------------------- Стивы */
+
+console.log('\nСтивы (мобы)');
+
+const life = createHarness({
+  id: '1.4.0',
+  version: 'v1.4.0',
+  worldSize: 48,
+  hills: 2,
+  dirtDepth: 2,
+  stoneDepth: 10,
+  buildHeight: 26,
+  trees: true,
+  caves: 40,
+  mobs: true,
+  hotbar: true
+});
+life.frames(5);
+life.click('[data-action="play"]');
+life.frames(6);
+
+function steveColors(steve) {
+  const colors = new Set();
+  steve.group.traverse((node) => {
+    if (node.material && node.material.color) colors.add(node.material.color.getHexString());
+  });
+  return colors;
+}
+
+test('клавиша G спавнит Стива в голубой майке, синих штанах и коричневых ботинках', () => {
+  assert.equal(life.game.mobs.length, 0);
+  life.key('KeyG');
+  assert.equal(life.game.mobs.length, 1, 'Стив не заспавнился');
+
+  const steve = life.game.mobs[0];
+  const colors = steveColors(steve);
+  assert.ok(colors.has('4aa3df'), 'нет голубой майки');
+  assert.ok(colors.has('2e4f9e'), 'нет синих штанов');
+  assert.ok(colors.has('6b4a2f'), 'нет коричневых ботинок');
+  assert.ok(colors.has('d9a06a'), 'нет кожи (голова и руки)');
+  assert.ok(life.game.scene.children.indexOf(steve.group) !== -1, 'Стив не добавлен в сцену');
+  assert.ok(steve.group.position.distanceTo(life.game.camera.position) > 1, 'Стив не должен появляться в игроке');
+
+  // модель собрана без дыр: ноги стоят на земле, рост — как у игрока
+  const box = new life.window.THREE.Box3().setFromObject(steve.group);
+  const height = box.max.y - box.min.y;
+  assert.ok(Math.abs(box.min.y - steve.group.position.y) < 0.06, 'Стив висит в воздухе или утоплен в землю');
+  assert.ok(height > 1.6 && height < 2.1, 'рост Стива вне разумных пределов: ' + height.toFixed(2));
+  assert.ok(box.max.x - box.min.x > 0.6, 'Стив слишком узкий');
+});
+
+test('Стивы бегут в случайную сторону и машут руками, ногами и головой', () => {
+  life.key('KeyG');
+  life.key('KeyG');
+  assert.equal(life.game.mobs.length, 3);
+
+  const steve = life.game.mobs[0];
+  const start = { x: steve.x, z: steve.z };
+  const before = {
+    leg: steve.legLeft.rotation.x,
+    arm: steve.armRight.rotation.x,
+    head: steve.head.rotation.y
+  };
+
+  life.frames(40);
+
+  const moved = Math.abs(steve.x - start.x) + Math.abs(steve.z - start.z);
+  assert.ok(moved > 0.2, 'Стив должен куда-то бежать, сдвиг ' + moved.toFixed(3));
+  assert.notEqual(steve.legLeft.rotation.x, before.leg, 'ноги не двигаются');
+  assert.notEqual(steve.armRight.rotation.x, before.arm, 'руки не двигаются');
+  assert.notEqual(steve.head.rotation.y, before.head, 'голова не двигается');
+  assert.ok(Math.abs(steve.legLeft.rotation.x) <= 1, 'нога вращается вокруг бедра');
+});
+
+test('Стивы идут по рельефу и остаются в границах мира', () => {
+  const world = life.game.world;
+  for (let i = 0; i < 120; i++) {
+    life.frames(2);
+    for (const steve of life.game.mobs) {
+      assert.ok(steve.x > world.minX && steve.x < world.maxX + 1, 'Стив вышел за границу по X');
+      assert.ok(steve.z > world.minZ && steve.z < world.maxZ + 1, 'Стив вышел за границу по Z');
+      assert.ok(steve.y >= world.minY && steve.y <= world.maxY, 'Стив улетел по высоте');
+    }
+  }
+});
+
+test('Стивы не спавнятся в версиях без флага mobs', () => {
+  harness.key('KeyG');
+  assert.equal(harness.game.mobs.length, 0, 'G не должен спавнить Стивов в старых версиях');
+});
+
+test('в версии с мобами нет ошибок JavaScript', () => {
+  assert.deepEqual(life.errors.map((error) => String(error && error.message ? error.message : error)), []);
+});
+
 /* --------------------------------------------------- прототип 0.1.0 */
 
 console.log('\nВерсия-прототип (постройка отключена)');

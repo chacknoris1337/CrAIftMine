@@ -3,7 +3,7 @@
  * На вход: World. На выход: обычные массивы (positions/normals/uvs/colors/indices),
  * которые движок заворачивает в THREE.BufferGeometry. Без зависимостей — тестируется в Node.
  *
- * Фичи: отсечение невидимых граней, атлас на 8 тайлов, ambient occlusion по углам.
+ * Фичи: отсечение невидимых граней, атлас на 11 тайлов, ambient occlusion по углам.
  */
 (function (root, factory) {
   'use strict';
@@ -27,7 +27,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (worldApi) {
   'use strict';
 
-  var ATLAS_TILES = 8;
+  var ATLAS_TILES = 11;
   var BLOCK_INFO = (worldApi && worldApi.BLOCK_INFO) || {};
 
   // Множители затенения для 4 уровней AO (0 — самый затенённый угол).

@@ -141,7 +141,8 @@ test('в игре шесть блоков плюс земля для генер�
 
 test('у каждого блока свои тайлы атласа и свой цвет для HUD', () => {
   const used = new Set();
-  for (const id of [BLOCK.GRASS, BLOCK.STONE, BLOCK.DIRT, BLOCK.COBBLESTONE, BLOCK.PLANKS, BLOCK.BRICKS, BLOCK.WOOL]) {
+  for (const id of [BLOCK.GRASS, BLOCK.STONE, BLOCK.DIRT, BLOCK.COBBLESTONE, BLOCK.PLANKS,
+    BLOCK.BRICKS, BLOCK.WOOL, BLOCK.LOG, BLOCK.LEAVES]) {
     const info = BLOCK_INFO[id];
     assert.ok(info.color, 'нет цвета у блока ' + info.name);
     for (const kind of ['top', 'side', 'bottom']) {
@@ -150,7 +151,7 @@ test('у каждого блока свои тайлы атласа и свой 
     }
     used.add(info.tiles.side);
   }
-  assert.equal(used.size, 7, 'блоки должны выглядеть по-разному');
+  assert.equal(used.size, 9, 'боковые тайлы блоков должны различаться');
 });
 
 test('мешер: новые блоки рисуются своими тайлами', () => {
@@ -248,6 +249,101 @@ test('сохранение поверх холмов: baselineAt совпада�
     }
   }
   assert.equal(mismatches, 0);
+});
+
+/* ------------------------------------------------- деревья и пещеры */
+
+section('Деревья и пещеры');
+
+test('деревья: ствол из брёвен, крона из листвы над травой', () => {
+  const world = new World({ size: 64, hills: 2, dirtDepth: 3, stoneDepth: 8, buildHeight: 32, trees: true });
+  const logs = new Map();
+  world.blocks.forEach((type, key) => {
+    if (type !== BLOCK.LOG) return;
+    const [x, y, z] = key.split(',').map(Number);
+    const column = x + ',' + z;
+    const current = logs.get(column) || { x, z, min: y, max: y };
+    current.min = Math.min(current.min, y);
+    current.max = Math.max(current.max, y);
+    logs.set(column, current);
+  });
+  assert.ok(logs.size >= 5, 'в лесу должно быть несколько деревьев, а не ' + logs.size);
+
+  let trunks = 0;
+  for (const tree of logs.values()) {
+    const height = tree.max - tree.min + 1;
+    if (height < 3) continue;
+    trunks++;
+    assert.ok(height >= 4 && height <= 6, 'высота ствола вне 4..6: ' + height);
+    assert.equal(world.get(tree.x, tree.min - 1, tree.z), BLOCK.GRASS, 'ствол должен стоять на траве');
+    // листва выше ствола
+    const above = world.get(tree.x, tree.max + 1, tree.z);
+    assert.ok(above === BLOCK.LEAVES || above === BLOCK.AIR, 'над стволом должна быть листва или воздух');
+  }
+  assert.ok(trunks >= 3, 'нашлось слишком мало стволов: ' + trunks);
+
+  let leaves = 0;
+  world.blocks.forEach((type) => { if (type === BLOCK.LEAVES) leaves++; });
+  assert.ok(leaves > 100, 'листвы слишком мало: ' + leaves);
+});
+
+test('деревья детерминированы: одинаковый мир при генерации заново', () => {
+  const options = { size: 32, hills: 2, dirtDepth: 2, stoneDepth: 6, buildHeight: 24, trees: true, caves: 40 };
+  const first = new World(options);
+  const second = new World(options);
+  assert.equal(first.count(), second.count());
+  assert.equal(first.get(0, 0, 0), second.get(0, 0, 0));
+  let diff = 0;
+  first.blocks.forEach((type, key) => { if (second.blocks.get(key) !== type) diff++; });
+  assert.equal(diff, 0, 'генерация должна быть повторяемой');
+});
+
+test('пещеры: полости под землёй, поверхность цела', () => {
+  const world = new World({ size: 48, hills: 2, dirtDepth: 3, stoneDepth: 14, buildHeight: 28, caves: 50 });
+  let undergroundAir = 0;
+  let surfaceHoles = 0;
+  for (let x = world.minX; x <= world.maxX; x++) {
+    for (let z = world.minZ; z <= world.maxZ; z++) {
+      const surface = world.surfaceAt(x, z);
+      if (!world.get(x, surface, z)) surfaceHoles++;
+      for (let y = world.minY + 1; y <= surface - 2; y++) {
+        if (!world.get(x, y, z)) undergroundAir++;
+      }
+      assert.equal(world.get(x, world.minY, z), BLOCK.STONE, 'на самом дне не должно быть дыр');
+    }
+  }
+  assert.equal(surfaceHoles, 0, 'пещеры не должны пробивать поверхность');
+  assert.ok(undergroundAir > 500, 'пещеры не вырезались: ' + undergroundAir);
+});
+
+test('без флага пещер и деревьев мир как раньше', () => {
+  const world = new World({ size: 16, stoneDepth: 4, buildHeight: 12 });
+  assert.equal(world.trees, false);
+  assert.equal(world.caves, 0);
+  for (let x = world.minX; x <= world.maxX; x++) {
+    for (let z = world.minZ; z <= world.maxZ; z++) {
+      for (let y = world.minY + 1; y < 0; y++) assert.equal(world.get(x, y, z), BLOCK.STONE);
+      assert.equal(world.get(x, 0, z), BLOCK.GRASS);
+      assert.equal(world.get(x, 1, z), BLOCK.AIR);
+    }
+  }
+});
+
+test('baseline учитывает деревья и пещеры (сохранения не ломаются)', () => {
+  const world = new World({ size: 24, hills: 2, dirtDepth: 2, stoneDepth: 10, buildHeight: 26, trees: true, caves: 40 });
+  let mismatches = 0;
+  for (let x = world.minX; x <= world.maxX; x++) {
+    for (let z = world.minZ; z <= world.maxZ; z++) {
+      for (let y = world.minY; y <= world.maxY; y++) {
+        if (world.get(x, y, z) !== world.baselineAt(x, y, z)) mismatches++;
+      }
+    }
+  }
+  assert.equal(mismatches, 0);
+  const surface = world.surfaceAt(0, 0);
+  assert.equal(world.baselineAt(0, surface, 0), BLOCK.GRASS, 'слепок поверхности — трава');
+  world.set(0, surface, 0, BLOCK.AIR);
+  assert.equal(world.baselineAt(0, surface, 0), BLOCK.GRASS, 'baseline не должен меняться от действий игрока');
 });
 
 /* ------------------------------------------------------------- raycast */
@@ -374,8 +470,8 @@ test('ambient occlusion затемняет угол у соседнего бло
   assert.equal(Math.max(...shades), 1);
 });
 
-test('атлас: 8 тайлов, у травы разные тайлы для верха и боков', () => {
-  assert.equal(mesher.ATLAS_TILES, 8);
+test('атлас: 11 тайлов, у травы разные тайлы для верха и боков', () => {
+  assert.equal(mesher.ATLAS_TILES, 11);
   assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.top, 0);
   assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.side, 1);
   assert.equal(BLOCK_INFO[BLOCK.GRASS].tiles.bottom, 2);
@@ -498,9 +594,10 @@ test('история версий: даты, каналы, changelog, latest', (
     assert.ok(Number.isInteger(version.reach) && version.reach > 0, 'нет дальности');
     assert.ok(Number.isInteger(version.hills) && version.hills >= 0, 'нет высоты холмов');
     assert.ok(Number.isInteger(version.dirtDepth) && version.dirtDepth >= 0, 'нет слоя земли');
+    assert.ok(Number.isInteger(version.caves) && version.caves >= 0 && version.caves <= 100, 'сила пещер 0..100');
     assert.ok(version.hotbar ? version.blocks >= 3 : version.blocks === 2, 'число блоков не совпадает с хотбаром');
     assert.ok(version.buildHeight > version.hills, 'лимит стройки должен быть выше холмов');
-    for (const flag of ['canPlace', 'canFly', 'saves', 'sounds', 'debug', 'highlight', 'rulePanel', 'hotbar']) {
+    for (const flag of ['canPlace', 'canFly', 'saves', 'sounds', 'debug', 'highlight', 'rulePanel', 'hotbar', 'trees', 'mobs']) {
       assert.equal(typeof version[flag], 'boolean', 'флаг ' + flag + ' должен быть boolean');
     }
   }
@@ -541,6 +638,9 @@ test('config.js каждой версии совпадает с манифест
     assert.equal(grab('hills'), String(version.hills), 'hills не совпадает: ' + version.id);
     assert.equal(grab('dirtDepth'), String(version.dirtDepth), 'dirtDepth не совпадает: ' + version.id);
     assert.equal(grab('hotbar'), String(version.hotbar), 'hotbar не совпадает: ' + version.id);
+    assert.equal(grab('trees'), String(version.trees), 'trees не совпадает: ' + version.id);
+    assert.equal(grab('caves'), String(version.caves), 'caves не совпадает: ' + version.id);
+    assert.equal(grab('mobs'), String(version.mobs), 'mobs не совпадает: ' + version.id);
     assert.equal(grab('saveSlot') !== 'null', version.saves, 'сохранения не совпадают: ' + version.id);
   }
 });

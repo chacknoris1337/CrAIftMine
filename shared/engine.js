@@ -31,6 +31,10 @@
     sounds: true,
     hills: 0,
     dirtDepth: 0,
+    trees: false,
+    caves: 0,
+    mobs: false,
+    mobLimit: 20,
     hotbar: false,
     intro: '',
     reach: 6,
@@ -76,7 +80,7 @@
 
   function createAtlasTexture(THREE) {
     var TILE = 16;
-    var TILES = CM.ATLAS_TILES || 8;
+    var TILES = CM.ATLAS_TILES || 11;
     var canvas = global.document.createElement('canvas');
     canvas.width = TILE * TILES;
     canvas.height = TILE;
@@ -184,6 +188,44 @@
       return [236 * k, 233 * k, 224 * k];
     });
 
+    // 8 — бок дерева: вертикальные борозды коры
+    paint(8, function (x, y, n) {
+      var groove = (x % 4 === 1) || ((x * 3 + y) % 13 === 0);
+      var k = 0.82 + n * 0.24;
+      if (groove) {
+        return [74 * k, 52 * k, 30 * k];
+      }
+      var bark = 0.95 + ((y * 5 + x * 3) % 7 === 0 ? 0.1 : 0);
+      return [112 * k * bark, 80 * k * bark, 46 * k * bark];
+    });
+
+    // 9 — спил дерева: годовые кольца
+    paint(9, function (x, y, n) {
+      var dx = x - 7.5;
+      var dy = y - 7.5;
+      var radius = Math.sqrt(dx * dx + dy * dy);
+      var ring = Math.floor(radius) % 3;
+      var k = 0.88 + n * 0.16;
+      if (radius > 6.6) {
+        return [98 * k, 68 * k, 38 * k];
+      }
+      if (ring === 0) {
+        return [176 * k, 132 * k, 78 * k];
+      }
+      return [146 * k, 106 * k, 60 * k];
+    });
+
+    // 10 — листва: плотная зелёная масса с просветами
+    paint(10, function (x, y, n) {
+      var hole = ((x * 7 + y * 11) % 17 === 0) || ((x * 3 + y * 5) % 23 === 0);
+      var k = 0.78 + n * 0.34;
+      if (hole) {
+        return [30 * k, 62 * k, 24 * k];
+      }
+      var tint = ((x + y * 2) % 6 === 0) ? 1.12 : 1;
+      return [62 * k * tint, 124 * k * tint, 48 * k * tint];
+    });
+
     var texture = new THREE.CanvasTexture(canvas);
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;
@@ -232,7 +274,9 @@
       stoneDepth: config.stoneDepth,
       buildHeight: config.buildHeight,
       hills: config.hills,
-      dirtDepth: config.dirtDepth
+      dirtDepth: config.dirtDepth,
+      trees: config.trees,
+      caves: config.caves
     });
 
     var player = {
@@ -444,6 +488,165 @@
       return world.blockIntersectsBox(x, y, z, playerBox());
     }
 
+    /* --------------------------------------------------------------- Стивы */
+
+    var mobs = [];
+    var MOB_LIMIT = Math.max(1, config.mobLimit | 0);
+    var mobBox = null;
+    var mobMaterials = {};
+
+    function mobMaterial(color) {
+      if (!mobMaterials[color]) {
+        mobMaterials[color] = new THREE.MeshLambertMaterial({ color: color });
+      }
+      return mobMaterials[color];
+    }
+
+    function mobPart(parent, size, position, color) {
+      var mesh = new THREE.Mesh(mobBox, mobMaterial(color));
+      mesh.scale.set(size[0], size[1], size[2]);
+      mesh.position.set(position[0], position[1], position[2]);
+      parent.add(mesh);
+      return mesh;
+    }
+
+    /** Стив: голубая майка, синие штаны, коричневые ботинки, шевелящиеся руки/ноги/голова. */
+    function createSteve() {
+      if (!mobBox) mobBox = new THREE.BoxGeometry(1, 1, 1);
+      var SHIRT = 0x4aa3df;
+      var PANTS = 0x2e4f9e;
+      var BOOTS = 0x6b4a2f;
+      var SKIN = 0xd9a06a;
+      var HAIR = 0x4a3324;
+
+      var group = new THREE.Group();
+      group.name = 'steve';
+      mobPart(group, [0.66, 0.72, 0.36], [0, 1.22, 0], SHIRT);
+
+      var head = new THREE.Group();
+      head.position.set(0, 1.58, 0);
+      group.add(head);
+      mobPart(head, [0.56, 0.56, 0.56], [0, 0.28, 0], SKIN);
+      mobPart(head, [0.58, 0.12, 0.58], [0, 0.56, 0], HAIR);
+      mobPart(head, [0.1, 0.1, 0.05], [-0.13, 0.3, 0.29], 0x2c2c2c);
+      mobPart(head, [0.1, 0.1, 0.05], [0.13, 0.3, 0.29], 0x2c2c2c);
+
+      function makeArm(side) {
+        var pivot = new THREE.Group();
+        pivot.position.set(side * 0.44, 1.54, 0);
+        group.add(pivot);
+        mobPart(pivot, [0.22, 0.62, 0.22], [0, -0.31, 0], SHIRT);
+        mobPart(pivot, [0.2, 0.16, 0.2], [0, -0.67, 0], SKIN);
+        return pivot;
+      }
+
+      function makeLeg(side) {
+        var pivot = new THREE.Group();
+        pivot.position.set(side * 0.17, 0.86, 0);
+        group.add(pivot);
+        mobPart(pivot, [0.24, 0.86, 0.24], [0, -0.43, 0], PANTS);
+        mobPart(pivot, [0.26, 0.14, 0.3], [0, -0.79, 0.03], BOOTS);
+        return pivot;
+      }
+
+      var steve = {
+        group: group,
+        head: head,
+        armLeft: makeArm(1),
+        armRight: makeArm(-1),
+        legLeft: makeLeg(1),
+        legRight: makeLeg(-1),
+        x: 0, y: 0, z: 0,
+        dir: 0,
+        speed: 2,
+        phase: 0,
+        timer: 0,
+        stride: 0
+      };
+      group.scale.set(0.88, 0.88, 0.88);
+      return steve;
+    }
+
+    function groundHeightAt(x, z) {
+      return world.columnHeight(Math.floor(x), Math.floor(z)) + 1;
+    }
+
+    function turnSteve(steve) {
+      steve.dir += (Math.random() < 0.5 ? -1 : 1) * (Math.PI / 3 + Math.random() * Math.PI * 0.7);
+      steve.timer = 1.1 + Math.random() * 2.6;
+    }
+
+    function spawnSteve() {
+      if (!config.mobs) {
+        toast('В этой версии Стивы не спавнятся');
+        return null;
+      }
+      if (mobs.length >= MOB_LIMIT) {
+        toast('Стивов уже ' + MOB_LIMIT + ' — больше не помещается');
+        return null;
+      }
+      var steve = createSteve();
+      var angle = Math.random() * Math.PI * 2;
+      var distance = 3 + Math.random() * 4;
+      steve.x = clamp(player.x + Math.cos(angle) * distance, world.minX + 1.5, world.maxX + 0.5);
+      steve.z = clamp(player.z + Math.sin(angle) * distance, world.minZ + 1.5, world.maxZ + 0.5);
+      steve.dir = Math.random() * Math.PI * 2;
+      steve.speed = 1.6 + Math.random() * 1.5;
+      steve.timer = 0.8 + Math.random() * 2;
+      steve.phase = Math.random() * Math.PI * 2;
+      steve.y = groundHeightAt(steve.x, steve.z);
+      steve.group.position.set(steve.x, steve.y, steve.z);
+      steve.group.rotation.y = Math.PI / 2 - steve.dir;
+      scene.add(steve.group);
+      mobs.push(steve);
+      toast('Стив заспавнен · всего ' + mobs.length);
+      return steve;
+    }
+
+    function clearMobs() {
+      for (var i = 0; i < mobs.length; i++) scene.remove(mobs[i].group);
+      mobs.length = 0;
+    }
+
+    function updateMobs(dt) {
+      for (var i = 0; i < mobs.length; i++) {
+        var steve = mobs[i];
+        steve.timer -= dt;
+        if (steve.timer <= 0) turnSteve(steve);
+
+        var nx = steve.x + Math.cos(steve.dir) * steve.speed * dt;
+        var nz = steve.z + Math.sin(steve.dir) * steve.speed * dt;
+        var moved = false;
+
+        if (world.inBoundsXZ(Math.floor(nx), Math.floor(nz))) {
+          var ground = groundHeightAt(nx, nz);
+          if (ground <= steve.y + 1) {
+            steve.x = nx;
+            steve.z = nz;
+            steve.y = ground;
+            moved = true;
+          }
+        }
+        if (!moved) turnSteve(steve);
+
+        steve.stride = moved ? steve.speed : 0;
+        steve.phase += dt * (3.4 + steve.stride * 2.4);
+        var swing = moved ? 0.85 : 0.1;
+        var sin = Math.sin(steve.phase);
+        steve.legLeft.rotation.x = sin * swing;
+        steve.legRight.rotation.x = -sin * swing;
+        steve.armLeft.rotation.x = -sin * swing * 0.95;
+        steve.armRight.rotation.x = sin * swing * 0.95;
+        steve.armLeft.rotation.z = 0.07;
+        steve.armRight.rotation.z = -0.07;
+        steve.head.rotation.y = Math.sin(steve.phase * 0.42) * 0.5;
+        steve.head.rotation.x = Math.sin(steve.phase * 0.9) * 0.09;
+
+        steve.group.position.set(steve.x, steve.y, steve.z);
+        steve.group.rotation.y = Math.PI / 2 - steve.dir;
+      }
+    }
+
     /* --------------------------------------------------------------- звук */
 
     var audioCtx = null;
@@ -508,6 +711,7 @@
     if (config.canBreak) hintParts.push('ЛКМ — сломать');
     if (config.canPlace) hintParts.push('ПКМ — поставить');
     if (config.hotbar) hintParts.push('1–7 — блок');
+    if (config.mobs) hintParts.push('G — Стив');
     if (config.canFly) hintParts.push('F — полёт');
     if (config.debugPanel) hintParts.push('F3 — отладка');
     hintParts.push('ESC — пауза');
@@ -613,6 +817,7 @@
       ];
       if (config.canFly) rows.push(['F', 'режим полёта'], ['Ctrl', 'вниз (в полёте)']);
       if (config.hotbar) rows.push(['1–7', 'выбор блока'], ['Колесо', 'следующий блок']);
+      if (config.mobs) rows.push(['G', 'заспавнить Стива']);
       if (config.debugPanel) rows.push(['F3', 'отладка']);
       if (config.sounds) rows.push(['M', 'звук']);
       rows.push(['ESC', 'пауза']);
@@ -841,6 +1046,11 @@
         debugEl.classList.toggle('is-hidden', !debugVisible);
         return;
       }
+      if (event.code === 'KeyG' && config.mobs) {
+        event.preventDefault();
+        spawnSteve();
+        return;
+      }
       if (config.hotbar && /^Digit[1-9]$/.test(event.code)) {
         event.preventDefault();
         selectSlot(parseInt(event.code.slice(5), 10) - 1);
@@ -898,6 +1108,7 @@
           toast('Сохранений пока нет');
         }
       } else if (action === 'new-world') {
+        clearMobs();
         world.generate();
         rebuildAllChunks();
         respawn(false);
@@ -1218,6 +1429,7 @@
         'Сломано: ' + stats.broken + ' · поставлено: ' + stats.placed,
         'Мир: ' + world.size + '×' + world.size + ' · рельеф: ' + (world.hills ? 'холмы до ' + world.hills : 'плоский'),
         'Блок: ' + (hotbarSlots.length ? hotbarSlots[selectedSlot].name : '—'),
+        'Стивы: ' + mobs.length + ' · деревья: ' + (world.trees ? 'да' : 'нет') + ' · пещеры: ' + world.caves,
         'Полёт: ' + (player.flying ? 'да' : 'нет') + ' · на земле: ' + (player.onGround ? 'да' : 'нет')
       ];
       debugEl.textContent = lines.join('\n');
@@ -1238,6 +1450,7 @@
       }
 
       processDirtyChunks(2);
+      if (started) updateMobs(dt);
       updateHighlight();
       sky.position.copy(camera.position);
 
@@ -1272,6 +1485,9 @@
       respawn: respawn,
       toast: toast,
       hotbar: hotbar,
+      mobs: mobs,
+      spawnSteve: spawnSteve,
+      clearMobs: clearMobs,
       selectSlot: selectSlot,
       selectedBlock: function () {
         var slot = hotbarSlots[selectedSlot];

@@ -181,6 +181,15 @@ const activeId = (dom) => {
     assert.equal(versionNumber(browserDom), at(0));
   });
 
+  await test('в карточке видны природа и Стивы последнего обновления', () => {
+    const specs = browserDocument.querySelector('.specs').textContent;
+    assert.ok(specs.indexOf('деревья') !== -1, 'нет деревьев в карточке');
+    assert.ok(specs.indexOf('пещеры') !== -1, 'нет пещер в карточке');
+    assert.ok(specs.indexOf('ключ G') !== -1, 'нет строки про Стивов');
+    const keys = browserDocument.querySelector('.keys').textContent;
+    assert.ok(keys.indexOf('G') !== -1, 'в управлении нет клавиши G');
+  });
+
   await test('в карточке видны рельеф, число блоков и хотбар', () => {
     const specs = browserDocument.querySelector('.specs').textContent;
     assert.ok(specs.indexOf('холмы до ' + latest.hills) !== -1, 'нет строки про рельеф');

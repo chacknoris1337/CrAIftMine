@@ -162,6 +162,17 @@ async function checkVersion(version) {
   assert.equal(game.config.hills, version.hills, 'hills не совпадает с манифестом');
   assert.equal(game.world.hills, version.hills, 'рельеф мира не совпадает с манифестом');
   assert.equal(game.config.hotbar, version.hotbar, 'hotbar не совпадает с манифестом');
+  assert.equal(game.config.trees, version.trees, 'trees не совпадает с манифестом');
+  assert.equal(game.config.caves, version.caves, 'caves не совпадает с манифестом');
+  assert.equal(game.config.mobs, version.mobs, 'mobs не совпадает с манифестом');
+  assert.equal(game.world.trees, version.trees, 'деревья в мире не совпадают с манифестом');
+  assert.equal(game.world.caves, version.caves, 'пещеры в мире не совпадают с манифестом');
+  if (version.mobs) {
+    assert.equal(typeof game.spawnSteve, 'function', 'в версии с мобами нет spawnSteve');
+    const steve = game.spawnSteve();
+    assert.ok(steve && steve.group, 'Стив не создался');
+    assert.equal(game.mobs.length, 1, 'Стив не попал в список мобов');
+  }
   assert.equal(!!document.querySelector('.mc-hotbar'), version.hotbar, 'хотбар не совпадает с манифестом');
   if (version.hotbar) {
     const slots = document.querySelectorAll('.mc-hotbar .mc-slot');
@@ -208,12 +219,15 @@ async function checkVersion(version) {
   }
 
   test('манифест описывает всю историю версий', () => {
-    assert.equal(manifest.versions.length, 7);
+    assert.equal(manifest.versions.length, 8);
     assert.equal(manifest.versions[0].id, manifest.latest);
     assert.deepEqual(
       manifest.versions.map((version) => version.id),
-      ['1.3.0', '1.2.0', '1.1.0', '1.0.0', '0.3.0', '0.2.0', '0.1.0']
+      ['1.4.0', '1.3.0', '1.2.0', '1.1.0', '1.0.0', '0.3.0', '0.2.0', '0.1.0']
     );
+    for (const version of manifest.versions) {
+      assert.ok(version.title && version.title.length > 3, 'у обновления нет названия: ' + version.id);
+    }
   });
 
   console.log('\n' + (failed ? 'ПРОВАЛЕНО: ' + failed + ', пройдено: ' + passed : 'Все страницы запустились: ' + passed));
